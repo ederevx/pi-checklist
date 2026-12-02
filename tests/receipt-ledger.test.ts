@@ -302,18 +302,83 @@ test("branch state does not leak across /tree branches", () => {
 });
 
 test("a completion draft is only offered with a valid acknowledgement", () => {
-	const session = new FakeSession();
-	session.add(preEntry("pre-1"));
-	session.add(stateEvent("e1", "create", null, makeState({
-		revision: 2,
-		tasks: [
-			{ taskId: "task-1", title: "first", status: "done", note: "ok" },
-			{ taskId: "task-2", title: "second", status: "dismissed", note: "user" },
-		],
-	})));
-	const ledger = new ReceiptLedger(new FakePi(session) as never);
-	const view = ledger.fromContext(new FakeContext(session) as never);
+	const { ledger, ctx, session } = setup();
+	create(ledger, ctx);
+	for (const task of current(ledger, ctx).tasks) {
+		const state = current(ledger, ctx);
+		const done = ledger.transition(
+			{
+				kind: "update",
+				checklistId: state.checklistId,
+				revision: state.revision,
+				taskId: task.taskId,
+				status: "done",
+				note: "ok",
+				actor: "model",
+			} as never,
+			ctx as never,
+		);
+		assert(done.ok, "a pending task should be markable done");
+	}
+	const settled = current(ledger, ctx);
+	const view = ledger.fromContext(ctx as never);
+	assertEq(view.fault, null);
 	assertEq(ledger.completionDraft(view), undefined, "no acknowledgement, no completion");
+	ackPair(session.entries, settled.checklistId, settled.revision, 1);
+	const acknowledged = ledger.fromContext(ctx as never);
+	assertEq(acknowledged.ackValid, true);
+	assert(ledger.completionDraft(acknowledged) !== undefined, "an acknowledgement offers completion");
+});
+
+test("a done task is removed beside a dismissed one without a replay fault", () => {
+	const { ledger, ctx, session } = setup();
+	create(ledger, ctx);
+	const open = current(ledger, ctx);
+	const anchorId = laterTurn(session, "u2");
+	const dismissed = ledger.transition(
+		{
+			kind: "dismissTask",
+			checklistId: open.checklistId,
+			revision: open.revision,
+			taskId: open.tasks[0].taskId,
+			reason: "changed",
+			anchorId,
+			actor: "model",
+		} as never,
+		ctx as never,
+	);
+	assert(dismissed.ok, "the model may dismiss with a cited later turn");
+	const afterDismiss = current(ledger, ctx);
+	const done = ledger.transition(
+		{
+			kind: "update",
+			checklistId: afterDismiss.checklistId,
+			revision: afterDismiss.revision,
+			taskId: afterDismiss.tasks[1].taskId,
+			status: "done",
+			note: "finished",
+			actor: "model",
+		} as never,
+		ctx as never,
+	);
+	assert(done.ok, "the remaining task should be markable done");
+	const finished = current(ledger, ctx);
+	const removed = ledger.transition(
+		{
+			kind: "removeTask",
+			checklistId: finished.checklistId,
+			revision: finished.revision,
+			taskId: finished.tasks[1].taskId,
+			actor: "model",
+		} as never,
+		ctx as never,
+	);
+	assert(removed.ok, "a done task should be removable beside a dismissed one");
+	const view = ledger.fromContext(ctx as never);
+	assertEq(view.fault, null);
+	assertEq(view.state?.tasks.length, 1);
+	assertEq(view.state?.tasks[0].status, "dismissed");
+	assertEq(view.state?.tasks[0].note, "changed");
 });
 
 test("a completed or dismissed list is replaced by a fresh checklist", () => {

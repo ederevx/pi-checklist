@@ -691,7 +691,6 @@ export class ReceiptLedger {
 			const dropped = previous.tasks.filter((task) => !kept.has(task.taskId));
 			if (dropped.length !== 1) return "removal dropped no task";
 			if (dropped[0].status !== "done") return "removal dropped a task that was not done";
-			if (next.tasks.some((task) => task.status === "dismissed")) return "removal dropped the dismissed state";
 			const survivors = previous.tasks.filter((task) => task.taskId !== dropped[0].taskId);
 			return this.sameTasks(survivors, next.tasks) ? null : "removal changed a surviving task";
 		}

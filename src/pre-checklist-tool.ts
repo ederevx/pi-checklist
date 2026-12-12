@@ -16,7 +16,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-import { ChecklistContract, CONTRACT_VERSION, SCHEMA, type PreDetails } from "./checklist-contract.ts";
+import { ChecklistContract, CONTRACT_VERSION, MAX_TASKS, SCHEMA, type PreDetails } from "./checklist-contract.ts";
 import type { ReceiptLedger } from "./receipt-ledger.ts";
 
 export class PreChecklistTool {
@@ -34,7 +34,7 @@ export class PreChecklistTool {
 			label: "pre_checklist",
 			description:
 				"Call at the start of every new checklist. Returns the pi-checklist " +
-				"contract: one list of at most ten coherent tasks, an acknowledgement " +
+				`contract: one list of at most ${MAX_TASKS} coherent tasks, an acknowledgement ` +
 				"at every task or turn end, and a run that never forces a continuation: an " +
 				"open list at the end of a turn is reported and stays open. Creating or replacing a list consumes a " +
 				"fresh receipt, so call this again before a replacement. The user holds, " +

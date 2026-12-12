@@ -1,4 +1,4 @@
-import { ChecklistContract } from "../src/checklist-contract.ts";
+import { ChecklistContract, MAX_TASKS } from "../src/checklist-contract.ts";
 import { assert, assertIncludes, assertNotIncludes, makeState, test } from "./harness.ts";
 
 const contract = new ChecklistContract();
@@ -6,7 +6,7 @@ const contract = new ChecklistContract();
 test("contract catalogue names the tools, limits, and user authority", () => {
 	const text = contract.catalogue(null);
 	assertIncludes(text, "pre_checklist");
-	assertIncludes(text, "at most ten task records");
+	assertIncludes(text, `at most ${MAX_TASKS} task records`);
 	assertIncludes(text, "action ack");
 	assertIncludes(text, "/checklist-hold");
 	assertIncludes(text, "dismiss or");

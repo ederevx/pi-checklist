@@ -1,7 +1,8 @@
 # pi-checklist
 
 Branch-persistent task checklists for the [pi](https://pi.dev) coding agent. A
-multi-step user request is kept on a list of at most ten tasks; the agent
+multi-step user request is kept on one list whose size the checklist tool
+enforces; the agent
 acknowledges the refreshed list at every task or turn end, and a list left
 open at the end of a turn is reported as unresolved and stays open for a later
 turn. Settlement is never forced: the agent decides when to continue. The user
@@ -29,7 +30,8 @@ The package has no runtime dependencies; it uses the host-provided
 1. `pre_checklist` once at the start of each new checklist. It returns the
    contract and records the session acknowledgement.
 2. `checklist` with action `create` — the `anchorId` of the latest user
-   prompt, a title, and one to ten task titles. That prompt must follow the
+   prompt, a title, and one to as many task titles as the tool accepts. That
+   prompt must follow the
    latest checklist revision, and every task must be necessary to complete it:
    batch the whole initial set in this one call, because another addition needs
    another user prompt.
@@ -150,6 +152,11 @@ npm test
 The suite runs a static OOP/format lint, then the ledger, tool, gate,
 acknowledgement, settlement, command, lifecycle, and integration tests. The
 tested API baseline is pi 1.3.0.
+
+## Settings
+
+pi-checklist has no user-configurable settings. The checklist tool's schema
+fixes the maximum number of tasks.
 
 ## License
 

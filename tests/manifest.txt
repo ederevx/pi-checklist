@@ -1,0 +1,14 @@
+# The TypeScript files of this suite, in the order run.ts imported them. The
+# kit checks this list against every .ts file in tests/: harness.ts is the
+# worker's import, and only the *.test.ts entries run as suite jobs.
+harness.ts
+contract.test.ts
+pre-checklist.test.ts
+receipt-ledger.test.ts
+checklist-tool.test.ts
+checklist-gate.test.ts
+acknowledgement.test.ts
+settle-gate.test.ts
+commands.test.ts
+session-lifecycle.test.ts
+integration.test.ts

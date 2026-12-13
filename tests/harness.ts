@@ -1,11 +1,11 @@
 /**
  * pi-checklist — minimal zero-dependency test harness.
  *
- * Owns the registry, assertions, scratch root (under ~/tmp), and the fake pi
- * surface: a session log, event dispatch, tools, commands, and boundary drafts.
+ * Owns the registry, assertions, scratch root, and the fake pi surface: a
+ * session log, event dispatch, tools, commands, and boundary drafts.
  * Run from the repo root with:
  *
- *   node --experimental-strip-types --experimental-transform-types tests/run.ts
+ *   python3 tests/run.py
  */
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -22,16 +22,34 @@ import {
 
 export type TestFn = () => void | Promise<void>;
 
+interface SkippedCase {
+	name: string;
+	reason: string;
+	kind: "unsupported" | "blocked";
+	executed: boolean;
+}
+
+interface Report {
+	ran: number;
+	passed: number;
+	failed: string[];
+	skipped: SkippedCase[];
+}
+
+/** Thrown by `skip`, so a case this host cannot exercise is still reported. */
+class Skipped extends Error {}
+
 class TestRegistry {
 	private readonly cases: Array<{ name: string; fn: TestFn }> = [];
 	private passed = 0;
 	private readonly failures: string[] = [];
+	private readonly skipped: SkippedCase[] = [];
 
 	register(name: string, fn: TestFn): void {
 		this.cases.push({ name, fn });
 	}
 
-	async runAll(): Promise<void> {
+	async runAll(): Promise<Report> {
 		for (const testCase of this.cases) {
 			const started = Date.now();
 			try {
@@ -39,13 +57,38 @@ class TestRegistry {
 				this.passed += 1;
 				console.log(`  ok   ${testCase.name} (${Date.now() - started}ms)`);
 			} catch (error) {
+				if (error instanceof Skipped) {
+					this.skipped.push({
+						name: testCase.name,
+						reason: error.message,
+						kind: error.message.startsWith("blocked") ? "blocked" : "unsupported",
+						executed: true,
+					});
+					console.log(`  skip ${testCase.name} (${error.message})`);
+					continue;
+				}
 				this.failures.push(testCase.name);
 				console.error(`  FAIL ${testCase.name}`);
 				console.error(`       ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
 			}
 		}
-		console.log(`\n${this.passed}/${this.cases.length} passed`);
+		console.log(
+			`\n${this.passed}/${this.cases.length} passed` +
+				(this.skipped.length > 0 ? `, ${this.skipped.length} skipped` : ""),
+		);
 		if (this.failures.length > 0) console.error(`Failed: ${this.failures.join(", ")}`);
+		if (this.skipped.length > 0) {
+			console.error(
+				"Skipped on this host: " +
+					this.skipped.map((entry) => `${entry.name}: ${entry.reason}`).join("; "),
+			);
+		}
+		return {
+			ran: this.cases.length,
+			passed: this.passed,
+			failed: [...this.failures],
+			skipped: [...this.skipped],
+		};
 	}
 
 	get failed(): number {
@@ -57,6 +100,11 @@ export const registry = new TestRegistry();
 
 export function test(name: string, fn: TestFn): void {
 	registry.register(name, fn);
+}
+
+/** Report this test as not applicable on this host, with the reason. */
+export function skip(reason: string): never {
+	throw new Skipped(reason);
 }
 
 export function assert(condition: unknown, message: string): asserts condition {

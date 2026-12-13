@@ -15,7 +15,6 @@ Usage:
 
 import os
 import shlex
-import shutil
 import sys
 import tempfile
 
@@ -116,6 +115,13 @@ class Step:
             print("  problem: %s" % (note,))
         return ok
 
+    @staticmethod
+    def blocked_cases(skipped):
+        """A case that reported itself blocked has not run here, so the
+        step fails on it however the worker exited."""
+        return ["blocked: %s: %s" % (entry.name, entry.reason)
+                for entry in skipped if entry.kind == result.BLOCKED]
+
 
 class SuiteStep(Step):
     """The manifest's Node files, as one suite of structured results."""
@@ -174,6 +180,7 @@ class SuiteStep(Step):
         self.passed = total.passed
         self.failed = list(total.failed)
         self.skipped = list(total.skipped)
+        self.problems.extend(Step.blocked_cases(self.skipped))
 
 
 class Gate:
@@ -237,20 +244,40 @@ class Gate:
                     "%s: cleanup: %s" % (outcome.job.name, error))
 
 
+class Scratch:
+    """This run's own directory, removed only when nothing is left inside:
+    a tree the kit retained for an unconfirmed process stays on disk and
+    fails the gate instead of disappearing with it."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def release(self):
+        """Remove an empty tree, or report what stopped it."""
+        try:
+            os.rmdir(self.path)
+        except OSError as error:
+            return "scratch retained: %s: %s" % (self.path, error)
+        return None
+
+
 def main(arguments):
     """Run the lint and the suite, and report what they measured."""
     if arguments:
         print("usage: python3 tests/run.py", file=sys.stderr)
         return 1
     settings = configuration.Configuration.from_environment()
-    scratch = tempfile.mkdtemp(
-        prefix="pi-checklist-run-", dir=host_scratch())
+    tree = Scratch(tempfile.mkdtemp(
+        prefix="pi-checklist-run-", dir=host_scratch()))
     pool = scheduler.TestPool(
-        process=supervisor.Process(scratch, settings), settings=settings)
+        process=supervisor.Process(tree.path, settings), settings=settings)
+    status = 1
     try:
         plan = [
             Step("OOP + format lint",
                  (sys.executable, os.path.join(TESTS, "oop_lint.py"))),
+            Step("gate regressions",
+                 (sys.executable, os.path.join(TESTS, "run_test.py"))),
             SuiteStep("extension tests", REPO, TESTS, HARNESS,
                       settings.timeout),
         ]
@@ -263,15 +290,17 @@ def main(arguments):
                  len(suite.skipped)))
         for name in suite.failed:
             print("  failed: %s" % (name,))
-        if failed:
-            print()
-            print("validation failed")
-            return 1
-        print()
-        print("every step passed on this host")
-        return 0
+        status = 1 if failed else 0
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        note = tree.release()
+        if note:
+            print(note, file=sys.stderr)
+            status = 1
+
+    print()
+    print("validation failed" if status else
+          "every step passed on this host")
+    return status
 
 
 if __name__ == "__main__":

@@ -10,6 +10,10 @@ holds, releases, or dismisses a list; the model may dismiss or replace one when
 a later user instruction changes priorities. An addition must cite the latest
 user prompt, so the list cannot grow on the model's own initiative.
 
+Every other tool is blocked until an open list has a task in progress; a
+hidden reminder after each tool turn names that task, and a completed list's
+closing summary is shown at every settle.
+
 The state lives in the session branch, so compaction, reload, resume, and
 `/tree` navigation preserve the remaining tasks.
 
@@ -35,17 +39,20 @@ The package has no runtime dependencies; it uses the host-provided
    latest checklist revision, and every task must be necessary to complete it:
    batch the whole initial set in this one call, because another addition needs
    another user prompt.
-3. Work through the tasks with `update` (`pending`, `in_progress`, `done`).
-   Marking a task done requires a completion note naming the evidence.
+3. Set a task `in_progress` with `update`, in a call of its own, before any
+   other tool: every tool other than `pre_checklist` and `checklist` is
+   blocked until an open list has one. Mark it `done` with a completion note
+   naming the evidence, then move to the next task.
 4. After reviewing the results, call `checklist` with action `ack` as the only
    tool call in its assistant message. Work performed after an acknowledgement
    invalidates it.
 5. When every task is done or dismissed and the acknowledgement is current,
-   the run completes the list and settles.
+   the run completes the list and settles. The final acknowledgement's summary
+   becomes the closing summary.
 
-With pi-consult installed, call `pre_consult` first, and acknowledge the
-checklist after the closing consultation result so the acknowledgement covers
-that work.
+With pi-consult installed, call `pre_consult` first, keep the last task
+`in_progress` through the closing consultation, and acknowledge after its
+result so the acknowledgement covers that work.
 
 ## Tools
 
@@ -106,6 +113,36 @@ later instruction supersedes a hold. Task dismissal leaves the hold in place;
 a replacement starts unheld and keeps the displaced list's identity, revision,
 and hold reason in its event. Holds and releases remain user-only.
 
+## Work gate and reminders
+
+Every tool call except `pre_checklist` and `checklist` is blocked unless the
+branch's latest list is open and has at least one task `in_progress`. That
+includes the read-only tools, so a request that needs any tool starts with
+`pre_checklist`, `create`, and an `update` setting the first task `in_progress`
+in a call of its own. Parallel calls in one assistant message cannot rely on
+each other: a sibling executed before that `update` is blocked and recovers on
+the next turn.
+
+A held list blocks work until `/checklist-release`; so do a completed or
+dismissed list and a branch with no list. The denial names the exact call that
+unblocks the agent. A state fault does not block, because every transition is
+already refused on a faulted branch. Plain-text replies are never gated.
+
+A tool another extension declares as its own prerequisite's escape stays
+reachable: `annotations.piGateEscape = { version: 1, admits: [...] }`, read from
+the live registrations. pi-consult declares `pre_consult` that way, so a
+session owing both prerequisites can acknowledge each one. An extension whose
+gate blocks `checklist` must declare its unblock tool the same way.
+
+After every turn that ran a tool, a hidden notice names the task in progress
+and repeats the rule: stay within that task's bounds, mark it done with
+evidence and move on, and record a needed intermediate step on the task with
+`update` and a note, or end the turn and ask the user to add it. An
+intermediate step is a note rather than a new task because `add` needs a fresh
+user prompt. Deviation is not detected semantically; the bounds text is the
+reminder's constant part. When nothing is in progress, the notice names the
+call that unblocks work instead.
+
 ## Acknowledgement and settlement
 
 A valid acknowledgement matches the current list and revision, comes from an
@@ -119,6 +156,11 @@ never forced: the run ends, and the list stays open for a later turn. Continue
 in a turn whenever the remaining work is yours to do, and end the turn when the
 rest needs a user decision. Aborts and errors pass through untouched, and a
 hold or dismissal waives the report immediately.
+
+A completed list appends a visible closing summary - its title, the final
+acknowledgement's summary, and each task's status - at every completed settle
+until a new list starts. A boundary another extension continues is not a
+settle, so it adds none.
 
 ## Persistence
 
@@ -140,8 +182,10 @@ than silently treated as an empty list.
 
 The tools and settlement hook work in every mode. Holding and releasing are
 commands, so a non-interactive session leaves an unresolved list open until it
-is resumed interactively; nothing infers a hold from inactivity. A dismissal
-needs either the command or a later user message that the model can cite.
+is resumed interactively; nothing infers a hold from inactivity. A held list
+also blocks every tool other than the checklist tools until it is released. A
+dismissal needs either the command or a later user message that the model can
+cite.
 
 ## Development
 
@@ -150,8 +194,8 @@ npm test
 ```
 
 The suite runs a static OOP/format lint, then the ledger, tool, gate,
-acknowledgement, settlement, command, lifecycle, and integration tests. The
-tested API baseline is pi 1.3.0.
+acknowledgement, settlement, reminder, command, lifecycle, and integration
+tests. The tested API baseline is pi 1.3.0.
 
 ## Settings
 

@@ -7,7 +7,9 @@
  * surface describes the same list the same way.
  */
 
-export const CONTRACT_VERSION = 2;
+import type { SessionBoundaryDraft } from "@earendil-works/pi-coding-agent";
+
+export const CONTRACT_VERSION = 3;
 export const SCHEMA = 1;
 /** Maximum task records accepted by the checklist contract. */
 export const MAX_TASKS = 10;
@@ -223,7 +225,9 @@ export class ChecklistContract {
 		return [
 			`pi-checklist contract v${CONTRACT_VERSION}.`,
 			"",
-			"Use a checklist for a user request with multiple steps. Call pre_checklist",
+			"Every tool except pre_checklist and checklist is blocked until an open list",
+			"has a task in_progress. Start a list for any request that needs a tool, and",
+			"set a task in_progress in its own call before working on it. Call pre_checklist",
 			"before starting a new list. Create, add, and replace require anchorId naming",
 			"the latest user prompt on this branch, and that prompt must follow the latest",
 			"checklist revision. Put all initially required tasks in one create call:",
@@ -242,6 +246,14 @@ export class ChecklistContract {
 			"tasks may share one acknowledgement, but work performed after an",
 			"acknowledgement invalidates it.",
 			"",
+			"After every tool turn a hidden reminder names the task in progress. Stay within",
+			"its bounds; when it is finished, mark it done and move on to the next task. If",
+			"an intermediate step is needed, record it on the current task with update and a",
+			"note, or end the turn and ask the user to add it; never do unlisted work. The",
+			"acknowledgement that completes a list is its closing summary: keep it a short",
+			"account of what was done. It is shown to the user at every settle until a new",
+			"list starts.",
+			"",
 			"Settlement is never forced. If a turn ends while the list is open with",
 			"unfinished tasks or a missing acknowledgement, the run settles and a visible",
 			"notice reports what is left; the list stays open for a later turn. Continue in",
@@ -257,8 +269,9 @@ export class ChecklistContract {
 			"",
 			"Checklist state is stored in the session branch, so compaction, reload,",
 			"resume, and /tree navigation preserve the remaining tasks. When pi-consult",
-			"is installed, call pre_consult before pre_checklist, and acknowledge the",
-			"checklist after the closing consultation result so it covers that work.",
+			"is installed, call pre_consult before pre_checklist, keep the last task",
+			"in_progress through the closing consultation, and acknowledge the checklist",
+			"after its result so the acknowledgement covers that work.",
 			"",
 			state ? `Current list:\n${this.describe(state, false)}` : "No checklist is open on this branch.",
 		].join("\n");
@@ -267,10 +280,11 @@ export class ChecklistContract {
 	/** Prompt guidelines installed with the tools. */
 	guidelines(): string[] {
 		return [
-			"For a user request with multiple steps, call pre_checklist at the start and create the whole list in one call, citing as anchorId the latest user prompt, which must follow the latest checklist revision; another addition needs another user prompt, and every task must be necessary to complete the request that prompt states, never self-appointed scope. Acknowledge the refreshed list at every task or turn end with checklist action ack as the only tool call in that message.",
+			"For any user request that needs a tool, call pre_checklist at the start and create the whole list in one call, citing as anchorId the latest user prompt, which must follow the latest checklist revision; another addition needs another user prompt, and every task must be necessary to complete the request that prompt states, never self-appointed scope. Acknowledge the refreshed list at every task or turn end with checklist action ack as the only tool call in that message.",
+			"Every tool except pre_checklist and checklist is blocked until an open checklist has a task in_progress: set the task in_progress in its own call before working on it, stay within its bounds, mark it done with evidence and move on; record a needed intermediate step on the current task with update and a note, or ask the user to add it, instead of doing unlisted work. The acknowledgement that completes a list is its closing summary, shown to the user at every settle until a new list starts, so keep it short and factual.",
 			"Keep checklist task statuses current: done only with a completion note naming the evidence; never mark unfinished work done.",
 			"Leave a list open only deliberately: an unfinished list at the end of a turn is reported unresolved and stays open for a later turn, because settlement is never forced - continue on your own judgement and stop when the rest needs a user decision; use dismiss or replace when a later user message changes priorities, naming its anchorId and a reason.",
-			"Checklist state lives in the session branch and survives compaction, reload, resume, and /tree navigation; when pi-consult is installed, acknowledge after the closing consultation result.",
+			"Checklist state lives in the session branch and survives compaction, reload, resume, and /tree navigation; when pi-consult is installed, keep the last task in_progress through the closing consultation and acknowledge after its result.",
 		];
 	}
 
@@ -314,6 +328,71 @@ export class ChecklistContract {
 			"/checklist-hold or /checklist-dismiss; a later user message that changes",
 			"priorities may justify dismiss or replace with its anchorId and a reason.",
 		].join(" ");
+	}
+
+	/** The tasks in progress on an open list; none for any other phase or no list. */
+	active(state: ChecklistState | null): ChecklistTask[] {
+		return state?.phase === "open" ? state.tasks.filter((task) => task.status === "in_progress") : [];
+	}
+
+	/** The call that unblocks work when no checklist task is in progress. */
+	workDenial(state: ChecklistState | null, ackValid: boolean): string {
+		if (state?.phase === "held") {
+			return `Checklist ${state.checklistId} is held by the user (${state.holdReason}); every tool other than pre_checklist and checklist waits for /checklist-release. End the turn, or dismiss or replace the list citing a later user message.`;
+		}
+		if (state?.phase === "open") {
+			const next = state.tasks.find((task) => task.status === "pending");
+			if (next) {
+				return `No checklist task is in progress. Call checklist update (checklistId ${state.checklistId}, revision ${state.revision}, taskId ${next.taskId}, status in_progress) on its own before any other tool, or end the turn if the rest needs a user decision.`;
+			}
+			return ackValid
+				? "Every checklist task is finished and acknowledged; reply to the user and end the turn so the list completes. New work needs a new user request."
+				: `Every checklist task is finished; call checklist ack (checklistId ${state.checklistId}, revision ${state.revision}) as the only tool call in its message, then end the turn.`;
+		}
+		return "No checklist task is in progress. Before any other tool, call pre_checklist (acknowledge: true), then checklist create citing the latest user prompt, then set its first task in_progress with checklist update. If that prompt precedes the last checklist, end the turn: new work needs a new user request.";
+	}
+
+	/** The hidden per-turn reminder: the task in progress, or the call that unblocks work. */
+	reminder(state: ChecklistState | null, ackValid: boolean): string {
+		const active = this.active(state);
+		if (active.length === 0) return `Checklist reminder: ${this.workDenial(state, ackValid)}`;
+		return [
+			`Checklist reminder: in progress - ${active.map((task) => `#${task.taskId} ${task.title}`).join("; ")}.`,
+			"Keep every call within the bounds of this task. When it is finished, mark it done",
+			"with evidence and move on to the next task. If an intermediate step is needed,",
+			"record it on this task with checklist update and a note, or end the turn and ask",
+			"the user to add it; never do unlisted work.",
+		].join(" ");
+	}
+
+	/** Visible text at every settle after a list completes. */
+	closingSummary(state: ChecklistState, summary: string | null): string {
+		const tasks = state.tasks.map((task) => `[${task.status}] ${task.title}`).join("; ");
+		return `Checklist completed: ${state.title}. ${summary ?? "No closing summary was recorded."} Tasks: ${tasks}.`;
+	}
+
+	/** A notice drafted at a turn or settle boundary. */
+	notice(
+		content: string,
+		display: boolean,
+		anchorId: string | null,
+		state: ChecklistState | null,
+		reason: string,
+	): SessionBoundaryDraft {
+		return {
+			type: "custom_message",
+			customType: ChecklistContract.NOTICE_TYPE,
+			content,
+			display,
+			details: {
+				schema: SCHEMA,
+				kind: "notice",
+				anchorId,
+				checklistId: state?.checklistId ?? null,
+				revision: state?.revision ?? null,
+				reason,
+			},
+		};
 	}
 
 	/** Validation failure text. */

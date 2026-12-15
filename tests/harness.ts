@@ -195,6 +195,10 @@ export class FakePi {
 		this.commands.set(name, options);
 	}
 
+	getAllTools(): Array<Record<string, unknown>> {
+		return [...this.tools.values()];
+	}
+
 	appendEntry(customType: string, data?: unknown): void {
 		this.session.append(customType, data);
 	}
@@ -387,6 +391,21 @@ export function settleEntry(
 		id,
 		customType: ChecklistContract.SETTLE_TYPE,
 		data: { schema: SCHEMA, eventId: id, anchorId, checklistId, revision, decision, reason },
+	};
+}
+
+/** Build a turn boundary for the reminder. */
+export function turnEnd(
+	outcome: "completed" | "aborted" | "error" = "completed",
+	options: { toolResults?: unknown[]; entries?: unknown[] } = {},
+): Record<string, unknown> {
+	return {
+		type: "turn_end",
+		turnIndex: 0,
+		toolResults: options.toolResults ?? [{}],
+		entries: options.entries ?? [],
+		continue: false,
+		outcome,
 	};
 }
 

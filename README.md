@@ -10,9 +10,10 @@ holds, releases, or dismisses a list; the model may dismiss or replace one when
 a later user instruction changes priorities. An addition must cite the latest
 user prompt, so the list cannot grow on the model's own initiative.
 
-Every tool other than `pre_checklist` and `checklist` is blocked until an open
-list has a task in progress; a hidden reminder after each tool turn names that
-task, and a completed list's closing summary is shown at every settle.
+Every tool that can modify its environment is blocked until an open list has a
+task in progress; read-only tools stay available, a hidden reminder after each
+tool turn names that task, and a completed list's closing summary is shown at
+every settle.
 
 The state lives in the session branch, so compaction, reload, resume, and
 `/tree` navigation preserve the remaining tasks.
@@ -40,9 +41,9 @@ The package has no runtime dependencies; it uses the host-provided
    batch the whole initial set in this one call, because another addition needs
    another user prompt.
 3. Set a task `in_progress` with `update`, in a call of its own, before any
-   other tool: every tool other than `pre_checklist` and `checklist` is
-   blocked until an open list has one. Mark it `done` with a completion note
-   naming the evidence, then move to the next task.
+   tool that can modify: such tools are blocked until an open list has one.
+   Mark it `done` with a completion note naming the evidence, then move to the
+   next task.
 4. After reviewing the results, call `checklist` with action `ack` as the only
    tool call in its assistant message. Work performed after an acknowledgement
    invalidates it.
@@ -90,7 +91,7 @@ the extension can detect.
 | Command | Behavior |
 |---|---|
 | `/checklist` | Show the active list, revision, and acknowledgement state. |
-| `/checklist-hold <reason>` | Hold the list; settlement enforcement stops and work is blocked until released. |
+| `/checklist-hold <reason>` | Hold the list; settlement enforcement stops and tools that can modify are blocked until released. |
 | `/checklist-release` | Release a hold; a fresh acknowledgement is required. |
 | `/checklist-dismiss <taskId\|all> <reason>` | Dismiss one task or the whole list. |
 
@@ -115,16 +116,20 @@ and hold reason in its event. Holds and releases remain user-only.
 
 ## Work gate and reminders
 
-Every tool call except `pre_checklist` and `checklist` is blocked unless the
-branch's latest list is open and has at least one task `in_progress`. That
-includes the read-only tools, so a request that needs any tool starts with
-`pre_checklist`, `create`, and an `update` setting the first task `in_progress`
-in a call of its own. Parallel calls in one assistant message cannot rely on
-each other: a sibling executed before that `update` is blocked and recovers on
-the next turn.
+Every tool call that can modify its environment is blocked unless the branch's
+latest list is open and has at least one task `in_progress`. pi's read-only
+built-ins (`read`, `grep`, `find`, `ls`) and any tool whose own registration
+declares `annotations.readOnlyHint: true` stay reachable; `bash`, `edit`,
+`write`, and every undeclared tool count as modifying. A built-in name another
+extension overrides is judged by that override's own hint. The hint is the
+declaring extension's claim and is trusted as such. A request that changes
+anything starts with `pre_checklist`, `create`, and an `update` setting the
+first task `in_progress` in a call of its own. Parallel calls in one assistant
+message cannot rely on each other: a sibling executed before that `update` is
+blocked and recovers on the next turn.
 
-A held list blocks work until `/checklist-release`; so do a completed or
-dismissed list and a branch with no list. The denial names the exact call that
+A held list blocks modifying tools until `/checklist-release`; so do a
+completed or dismissed list and a branch with no list. The denial names the exact call that
 unblocks the agent. A state fault does not block, because every transition is
 already refused on a faulted branch. Plain-text replies are never gated.
 
@@ -183,7 +188,7 @@ than silently treated as an empty list.
 The tools and settlement hook work in every mode. Holding and releasing are
 commands, so a non-interactive session leaves an unresolved list open until it
 is resumed interactively; nothing infers a hold from inactivity. A held list
-also blocks every tool other than the checklist tools until it is released. A
+also blocks every tool that can modify until it is released. A
 dismissal needs either the command or a later user message that the model can
 cite.
 

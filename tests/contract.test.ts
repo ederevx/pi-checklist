@@ -22,6 +22,8 @@ test("contract catalogue sources every addition from a user prompt", () => {
 	assertIncludes(text, "another addition requires another user prompt");
 	assertIncludes(text, "never add self-appointed scope");
 	assertIncludes(text, "Removal does not");
+	assertIncludes(text, "stay available");
+	assertIncludes(text, "bash always counts as modifying");
 });
 
 test("contract guidelines carry the anchor rule for model dismissals", () => {
@@ -80,9 +82,14 @@ test("catalogue gates work on a task in progress", () => {
 
 test("workDenial names the unblocking call per state", () => {
 	assertIncludes(contract.workDenial(null, false), "pre_checklist (acknowledge: true)");
+	assertIncludes(contract.workDenial(null, false), "read-only tools stay available");
 	assertIncludes(contract.workDenial(makeState(), false), "status in_progress");
 	assertIncludes(contract.workDenial(makeState(), false), "task-1");
 	assertIncludes(contract.workDenial(makeState({ phase: "held", holdReason: "user" }), false), "/checklist-release");
+	assertIncludes(
+		contract.workDenial(makeState({ phase: "held", holdReason: "user" }), false),
+		"read-only tools stay available",
+	);
 	const finished = makeState({
 		tasks: [{ taskId: "t", title: "one", status: "done", note: "ok", sourceAnchorId: null }],
 	});

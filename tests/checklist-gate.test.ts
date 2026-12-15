@@ -16,6 +16,11 @@ import {
 
 type Tool = Record<string, unknown> & { name: string };
 
+/** A pi built-in registration, the shape `ReadOnlyTools` judges. */
+function builtIn(name: string): Tool {
+	return { name, sourceInfo: { path: `builtin:${name}`, source: "builtin" } };
+}
+
 function decide(
 	session: FakeSession,
 	toolName: string,
@@ -54,11 +59,25 @@ function inProgress(session: FakeSession): void {
 
 test("work tools are blocked without a list", () => {
 	const session = new FakeSession();
-	for (const name of ["bash", "edit", "read", "ls"]) {
-		const result = decide(session, name, { path: "x" }) as { block?: boolean; reason?: string };
+	for (const name of ["bash", "edit", "write"]) {
+		const result = decide(session, name, { path: "x" }, "call-1", [builtIn(name)]) as {
+			block?: boolean;
+			reason?: string;
+		};
 		assertEq(result.block, true, `${name} must be blocked`);
 		assertIncludes(String(result.reason), "pre_checklist", `${name}'s denial names the next call`);
 	}
+});
+
+test("read-only tools pass without a list", () => {
+	const session = new FakeSession();
+	for (const name of ["read", "grep", "find", "ls"]) {
+		assertEq(decide(session, name, { path: "x" }, "call-1", [builtIn(name)]), undefined, name);
+	}
+	const hinted: Tool = { name: "web_search", annotations: { readOnlyHint: true } };
+	assertEq(decide(session, "web_search", {}, "call-1", [hinted]), undefined);
+	const unhinted: Tool = { name: "fetch_content" };
+	assertEq((decide(session, "fetch_content", {}, "call-1", [unhinted]) as { block?: boolean }).block, true);
 });
 
 test("work passes while an open list has a task in progress", () => {
@@ -66,6 +85,24 @@ test("work passes while an open list has a task in progress", () => {
 	inProgress(session);
 	assertEq(decide(session, "bash", { command: "true" }), undefined);
 	assertEq(decide(session, "read", { path: "x" }), undefined);
+});
+
+test("read-only tools pass on a held list while modifying tools do not", () => {
+	const session = new FakeSession();
+	inProgress(session);
+	session.add(
+		stateEvent("e3", "hold", progressing(), { ...progressing(3), phase: "held", holdReason: "user" }, { reason: "user" }),
+	);
+	assertEq(decide(session, "read", { path: "x" }, "call-1", [builtIn("read")]), undefined);
+	assertEq((decide(session, "bash", { command: "true" }) as { block?: boolean }).block, true);
+});
+
+test("an overridden built-in name is judged by its own registration", () => {
+	const session = new FakeSession();
+	const override: Tool = { name: "read", sourceInfo: { path: "/ext/x.ts", source: "x" } };
+	assertEq((decide(session, "read", { path: "x" }, "call-1", [override]) as { block?: boolean }).block, true);
+	const hinted: Tool = { ...override, annotations: { readOnlyHint: true } };
+	assertEq(decide(session, "read", { path: "x" }, "call-1", [hinted]), undefined);
 });
 
 test("a list without a task in progress blocks work", () => {

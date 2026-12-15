@@ -225,10 +225,12 @@ export class ChecklistContract {
 		return [
 			`pi-checklist contract v${CONTRACT_VERSION}.`,
 			"",
-			"Every tool except pre_checklist and checklist is blocked until an open list",
-			"has a task in_progress. Start a list for any request that needs a tool, and",
-			"set a task in_progress in its own call before working on it. Call pre_checklist",
-			"before starting a new list. Create, add, and replace require anchorId naming",
+			"Every tool that can modify its environment is blocked until an open list",
+			"has a task in_progress; read, grep, find, ls, and tools declaring readOnlyHint",
+			"stay available, and bash always counts as modifying. Start a list for any",
+			"request that changes anything, and set a task in_progress in its own call",
+			"before working on it. Call pre_checklist before starting a new list.",
+			"Create, add, and replace require anchorId naming",
 			"the latest user prompt on this branch, and that prompt must follow the latest",
 			"checklist revision. Put all initially required tasks in one create call:",
 			"another addition requires another user prompt. Every new task must be",
@@ -280,8 +282,8 @@ export class ChecklistContract {
 	/** Prompt guidelines installed with the tools. */
 	guidelines(): string[] {
 		return [
-			"For any user request that needs a tool, call pre_checklist at the start and create the whole list in one call, citing as anchorId the latest user prompt, which must follow the latest checklist revision; another addition needs another user prompt, and every task must be necessary to complete the request that prompt states, never self-appointed scope. Acknowledge the refreshed list at every task or turn end with checklist action ack as the only tool call in that message.",
-			"Every tool except pre_checklist and checklist is blocked until an open checklist has a task in_progress: set the task in_progress in its own call before working on it, stay within its bounds, mark it done with evidence and move on; record a needed intermediate step on the current task with update and a note, or ask the user to add it, instead of doing unlisted work. The acknowledgement that completes a list is its closing summary, shown to the user at every settle until a new list starts, so keep it short and factual.",
+			"For any user request that changes files or state, call pre_checklist at the start and create the whole list in one call, citing as anchorId the latest user prompt, which must follow the latest checklist revision; another addition needs another user prompt, and every task must be necessary to complete the request that prompt states, never self-appointed scope. Acknowledge the refreshed list at every task or turn end with checklist action ack as the only tool call in that message.",
+			"Every tool that can modify its environment (bash included) is blocked until an open checklist has a task in_progress, while read-only tools stay available: set the task in_progress in its own call before working on it, stay within its bounds, mark it done with evidence and move on; record a needed intermediate step on the current task with update and a note, or ask the user to add it, instead of doing unlisted work. The acknowledgement that completes a list is its closing summary, shown to the user at every settle until a new list starts, so keep it short and factual.",
 			"Keep checklist task statuses current: done only with a completion note naming the evidence; never mark unfinished work done.",
 			"Leave a list open only deliberately: an unfinished list at the end of a turn is reported unresolved and stays open for a later turn, because settlement is never forced - continue on your own judgement and stop when the rest needs a user decision; use dismiss or replace when a later user message changes priorities, naming its anchorId and a reason.",
 			"Checklist state lives in the session branch and survives compaction, reload, resume, and /tree navigation; when pi-consult is installed, keep the last task in_progress through the closing consultation and acknowledge after its result.",
@@ -343,18 +345,18 @@ export class ChecklistContract {
 	/** The call that unblocks work when no checklist task is in progress. */
 	workDenial(state: ChecklistState | null, ackValid: boolean): string {
 		if (state?.phase === "held") {
-			return `Checklist ${state.checklistId} is held by the user (${state.holdReason}); every tool other than pre_checklist and checklist waits for /checklist-release. End the turn, or dismiss or replace the list citing a later user message.`;
+			return `Checklist ${state.checklistId} is held by the user (${state.holdReason}); tools that can modify wait for /checklist-release, while read-only tools stay available. End the turn, or dismiss or replace the list citing a later user message.`;
 		}
 		if (state?.phase === "open") {
 			const next = state.tasks.find((task) => task.status === "pending");
 			if (next) {
-				return `No checklist task is in progress. Call checklist update (checklistId ${state.checklistId}, revision ${state.revision}, taskId ${next.taskId}, status in_progress) on its own before any other tool, or end the turn if the rest needs a user decision.`;
+				return `No checklist task is in progress, so tools that can modify are blocked; read-only tools stay available. Call checklist update (checklistId ${state.checklistId}, revision ${state.revision}, taskId ${next.taskId}, status in_progress) on its own before any other tool, or end the turn if the rest needs a user decision.`;
 			}
 			return ackValid
 				? "Every checklist task is finished and acknowledged; reply to the user and end the turn so the list completes. New work needs a new user request."
 				: `Every checklist task is finished; call checklist ack (checklistId ${state.checklistId}, revision ${state.revision}) as the only tool call in its message, then end the turn.`;
 		}
-		return "No checklist task is in progress. Before any other tool, call pre_checklist (acknowledge: true), then checklist create citing the latest user prompt, then set its first task in_progress with checklist update. If that prompt precedes the last checklist, end the turn: new work needs a new user request.";
+		return "No checklist task is in progress, so tools that can modify are blocked; read-only tools stay available. Before a tool that can modify, call pre_checklist (acknowledge: true), then checklist create citing the latest user prompt, then set its first task in_progress with checklist update. If that prompt precedes the last checklist, end the turn: new work needs a new user request.";
 	}
 
 	/** The hidden per-turn reminder: the task in progress, or the call that unblocks work. */

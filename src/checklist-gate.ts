@@ -2,10 +2,11 @@
  * pi-checklist — the tool-call gate.
  *
  * One `tool_call` handler. `pre_checklist` and `checklist` stay available, and
- * the mutating checklist actions wait for `pre_checklist`. Every other tool
- * waits for an open list with a task in progress, except the tools another
- * extension declares as its prerequisite's escape, so a closed prerequisite
- * gate elsewhere never deadlocks against this one.
+ * the mutating checklist actions wait for `pre_checklist`. Every tool that can
+ * modify its environment waits for an open list with a task in progress; pi's
+ * read-only built-ins and tools declaring `readOnlyHint` stay reachable, as do
+ * the tools another extension declares as its prerequisite's escape, so a
+ * closed prerequisite gate elsewhere never deadlocks against this one.
  */
 
 import type {
@@ -17,6 +18,7 @@ import type {
 
 import type { ChecklistContract } from "./checklist-contract.ts";
 import type { ReceiptLedger } from "./receipt-ledger.ts";
+import { ReadOnlyTools } from "./read-only-tools.ts";
 import { ToolGateEscapes } from "./tool-gate-escapes.ts";
 
 export class ChecklistGate {
@@ -51,9 +53,9 @@ export class ChecklistGate {
 		return { block: true, reason: this.contract.ackDenial() };
 	}
 
-	/** Other tools wait for an open list with a task in progress. */
+	/** Tools that can modify wait for an open list with a task in progress. */
 	private work(name: string, ctx: ExtensionContext): ToolCallEventResult | undefined {
-		if (ToolGateEscapes.admits(this.pi, name)) return undefined;
+		if (ToolGateEscapes.admits(this.pi, name) || ReadOnlyTools.admits(this.pi, name)) return undefined;
 		const view = this.ledger.fromContext(ctx);
 		// A fault refuses every transition, so blocking here would strand the branch.
 		if (view.fault) return undefined;

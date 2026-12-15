@@ -10,6 +10,8 @@
 
 import type { ExtensionAPI, ToolInfo } from "@earendil-works/pi-coding-agent";
 
+import { ToolRegistry } from "./tool-registry.ts";
+
 export class ToolGateEscapes {
 	/** The annotation key, fixed by the shared declaration protocol. */
 	static readonly KEY = "piGateEscape";
@@ -19,14 +21,7 @@ export class ToolGateEscapes {
 	/** Whether a live registration admits this tool; any failure reads as no declaration. */
 	static admits(pi: Pick<ExtensionAPI, "getAllTools">, name: string): boolean {
 		if (!name) return false;
-		let tools: ToolInfo[];
-		try {
-			tools = pi.getAllTools();
-		} catch {
-			return false;
-		}
-		if (!Array.isArray(tools)) return false;
-		return tools.some((tool) => ToolGateEscapes.declares(tool, name));
+		return ToolRegistry.tools(pi).some((tool) => ToolGateEscapes.declares(tool, name));
 	}
 
 	/** Whether one registration's own declaration names this tool. */

@@ -87,6 +87,7 @@ test("the reminder names the task in progress and its bounds", () => {
 test("the reminder names the call that unblocks work", () => {
 	const noList = new FakeSession();
 	assertIncludes(String(notice(decide(noList)).content), "pre_checklist (acknowledge: true)");
+	assertIncludes(String(notice(decide(noList)).content), "read-only tools stay available");
 
 	const pending = new FakeSession();
 	start(pending);

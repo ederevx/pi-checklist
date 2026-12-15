@@ -8,6 +8,7 @@ receipt-ledger.test.ts
 checklist-tool.test.ts
 checklist-gate.test.ts
 tool-gate-escapes.test.ts
+read-only-tools.test.ts
 acknowledgement.test.ts
 settle-gate.test.ts
 turn-reminder.test.ts

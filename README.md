@@ -1,8 +1,8 @@
 # pi-checklist
 
 Branch-persistent task checklists for the [pi](https://pi.dev) coding agent. A
-multi-step user request is kept on one list whose size the checklist tool
-enforces; the agent
+user request that needs a tool is kept on one list whose size the checklist
+tool enforces; the agent
 acknowledges the refreshed list at every task or turn end, and a list left
 open at the end of a turn is reported as unresolved and stays open for a later
 turn. Settlement is never forced: the agent decides when to continue. The user
@@ -10,9 +10,9 @@ holds, releases, or dismisses a list; the model may dismiss or replace one when
 a later user instruction changes priorities. An addition must cite the latest
 user prompt, so the list cannot grow on the model's own initiative.
 
-Every other tool is blocked until an open list has a task in progress; a
-hidden reminder after each tool turn names that task, and a completed list's
-closing summary is shown at every settle.
+Every tool other than `pre_checklist` and `checklist` is blocked until an open
+list has a task in progress; a hidden reminder after each tool turn names that
+task, and a completed list's closing summary is shown at every settle.
 
 The state lives in the session branch, so compaction, reload, resume, and
 `/tree` navigation preserve the remaining tasks.
@@ -90,7 +90,7 @@ the extension can detect.
 | Command | Behavior |
 |---|---|
 | `/checklist` | Show the active list, revision, and acknowledgement state. |
-| `/checklist-hold <reason>` | Hold the list; settlement enforcement stops until released. |
+| `/checklist-hold <reason>` | Hold the list; settlement enforcement stops and work is blocked until released. |
 | `/checklist-release` | Release a hold; a fresh acknowledgement is required. |
 | `/checklist-dismiss <taskId\|all> <reason>` | Dismiss one task or the whole list. |
 

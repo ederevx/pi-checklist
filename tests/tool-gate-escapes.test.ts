@@ -19,14 +19,19 @@ test("an unknown version admits nothing", () => {
 });
 
 test("an inherited declaration or field admits nothing", () => {
-	const inherited = declaration(["x"]);
-	(inherited.annotations as Record<string, unknown>).piGateEscape = Object.create(
-		(inherited.annotations as Record<string, unknown>).piGateEscape as object,
+	const key = {
+		name: "pre_consult",
+		annotations: Object.create({ piGateEscape: { version: 1, admits: ["x"] } }),
+	};
+	assertEq(admits([key], "x"), false);
+	const both = declaration(["x"]);
+	(both.annotations as Record<string, unknown>).piGateEscape = Object.create(
+		(both.annotations as Record<string, unknown>).piGateEscape as object,
 	);
-	assertEq(admits([inherited], "x"), false);
-	const field = { name: "pre_consult" };
-	field.annotations = {
-		piGateEscape: Object.assign(Object.create({ version: 1 }), { admits: ["x"] }),
+	assertEq(admits([both], "x"), false);
+	const field = {
+		name: "pre_consult",
+		annotations: { piGateEscape: Object.assign(Object.create({ version: 1 }), { admits: ["x"] }) },
 	};
 	assertEq(admits([field], "x"), false);
 });

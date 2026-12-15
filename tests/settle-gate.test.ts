@@ -140,7 +140,14 @@ test("a finished and acknowledged list completes without continuing", () => {
 	ackPair(session.entries, "list-1", 2, 1);
 	const result = gate.decide(boundary() as never, ctx as never) as {
 		continue?: boolean;
-		entries: Array<{ type: string; customType?: string; data?: { operation: string; state: ChecklistState } }>;
+		entries: Array<{
+			type: string;
+			customType?: string;
+			data?: { operation: string; state: ChecklistState };
+			display?: boolean;
+			content?: string;
+			details?: { reason?: string };
+		}>;
 	};
 	assertEq(result.continue, undefined);
 	assertEq(result.entries.length, 2, "the completion and its closing summary");
@@ -148,6 +155,10 @@ test("a finished and acknowledged list completes without continuing", () => {
 	assertEq(result.entries[0].data?.operation, "complete");
 	assertEq(result.entries[0].data?.state.phase, "completed");
 	assertEq(result.entries[0].data?.state.revision, 3);
+	const summary = result.entries[1];
+	assertEq(summary.details?.reason, "summary");
+	assertEq(summary.display, true);
+	assertIncludes(String(summary.content), "reviewed");
 });
 
 test("a completed list reports its closing summary at every settle", () => {

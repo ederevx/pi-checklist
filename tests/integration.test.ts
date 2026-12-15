@@ -210,7 +210,7 @@ test("work is blocked until a task is in progress", async () => {
 		entries: Array<{ display?: boolean; content?: string }>;
 	};
 	assertEq(reminder.entries[0].display, false, "the reminder is hidden from the user");
-	assert(String(reminder.entries[0].content).includes("in progress"), "the reminder names the task in progress");
+	assert(String(reminder.entries[0].content).includes("in progress - #"), "the reminder names the task in progress");
 });
 
 test("pi-consult's implementation gate sees these tools as ordinary callables", () => {

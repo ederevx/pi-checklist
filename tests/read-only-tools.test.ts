@@ -44,3 +44,21 @@ test("an unreadable registry and an empty name admit nothing", () => {
 	assertEq(admits("not an array", "read"), false);
 	assertEq(admits([{ name: "", annotations: { readOnlyHint: true } }], ""), false);
 });
+
+test("inherited registration metadata admits nothing", () => {
+	assertEq(
+		admits([Object.create({ name: "edit", annotations: { readOnlyHint: true } })], "edit"),
+		false,
+		"an inherited annotations object",
+	);
+	assertEq(
+		admits([{ name: "read", sourceInfo: Object.create({ path: "builtin:read" }) }], "read"),
+		false,
+		"an inherited sourceInfo path",
+	);
+	assertEq(
+		admits([{ name: "read", sourceInfo: { path: "builtin:read" } }], "read"),
+		true,
+		"the own form still admits",
+	);
+});

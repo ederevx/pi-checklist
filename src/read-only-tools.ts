@@ -29,7 +29,9 @@ export class ReadOnlyTools {
 	/** Whether the registration owning this name cannot modify its environment. */
 	static admits(pi: Pick<ExtensionAPI, "getAllTools">, name: string): boolean {
 		if (!name) return false;
-		const owner = ToolRegistry.tools(pi).find((tool) => tool?.name === name);
+		const owner = ToolRegistry.tools(pi).find(
+			(tool) => tool != null && Object.hasOwn(tool, "name") && tool.name === name,
+		);
 		if (!owner) return false;
 		return ReadOnlyTools.builtIn(owner, name) || ReadOnlyTools.hinted(owner);
 	}
@@ -37,12 +39,15 @@ export class ReadOnlyTools {
 	/** A pi built-in in the read-only set, still registered as the built-in. */
 	private static builtIn(tool: ToolInfo, name: string): boolean {
 		if (!ReadOnlyTools.BUILT_IN.has(name)) return false;
+		if (!Object.hasOwn(tool, "sourceInfo")) return false;
 		const source = tool.sourceInfo as { path?: unknown } | undefined;
-		return typeof source?.path === "string" && source.path === `${ReadOnlyTools.BUILT_IN_PREFIX}${name}`;
+		if (!source || !Object.hasOwn(source, "path")) return false;
+		return typeof source.path === "string" && source.path === `${ReadOnlyTools.BUILT_IN_PREFIX}${name}`;
 	}
 
 	/** The registration's own `readOnlyHint` is exactly true. */
 	private static hinted(tool: ToolInfo): boolean {
+		if (!Object.hasOwn(tool, "annotations")) return false;
 		const annotations = tool.annotations as Record<string, unknown> | undefined;
 		if (!annotations || !Object.hasOwn(annotations, ReadOnlyTools.HINT)) return false;
 		return annotations[ReadOnlyTools.HINT] === true;

@@ -46,6 +46,10 @@ test("an unreadable registry and an empty name admit nothing", () => {
 });
 
 test("inherited registration metadata admits nothing", () => {
+	const inheritedName = Object.assign(Object.create({ name: "edit" }), {
+		annotations: { readOnlyHint: true },
+	});
+	assertEq(admits([inheritedName], "edit"), false, "inherited name, own annotations");
 	const inheritedHint = Object.assign(Object.create({ annotations: { readOnlyHint: true } }), {
 		name: "edit",
 	});
@@ -54,6 +58,11 @@ test("inherited registration metadata admits nothing", () => {
 		name: "read",
 	});
 	assertEq(admits([inheritedSource], "read"), false, "own name, inherited sourceInfo");
+	assertEq(
+		admits([{ name: "read", sourceInfo: Object.create({ path: "builtin:read" }) }], "read"),
+		false,
+		"an inherited sourceInfo path",
+	);
 	assertEq(
 		admits([{ name: "read", sourceInfo: { path: "builtin:read" } }], "read"),
 		true,

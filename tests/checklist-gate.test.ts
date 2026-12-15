@@ -57,7 +57,7 @@ function inProgress(session: FakeSession): void {
 	);
 }
 
-test("work tools are blocked without a list", () => {
+test("modifying tools are blocked without a list", () => {
 	const session = new FakeSession();
 	for (const name of ["bash", "edit", "write"]) {
 		const result = decide(session, name, { path: "x" }, "call-1", [builtIn(name)]) as {
@@ -85,6 +85,13 @@ test("work passes while an open list has a task in progress", () => {
 	inProgress(session);
 	assertEq(decide(session, "bash", { command: "true" }), undefined);
 	assertEq(decide(session, "read", { path: "x" }), undefined);
+});
+
+test("read-only tools pass on a pending list while modifying tools do not", () => {
+	const session = new FakeSession();
+	session.add(userEntry("u1"), preEntry("pre-1"), stateEvent("e1", "create", null, makeState()));
+	assertEq(decide(session, "read", { path: "x" }, "call-1", [builtIn("read")]), undefined);
+	assertEq((decide(session, "bash", { command: "true" }) as { block?: boolean }).block, true);
 });
 
 test("read-only tools pass on a held list while modifying tools do not", () => {

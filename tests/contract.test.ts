@@ -85,6 +85,8 @@ test("workDenial names the unblocking call per state", () => {
 	assertIncludes(contract.workDenial(null, false), "read-only tools stay available");
 	assertIncludes(contract.workDenial(makeState(), false), "status in_progress");
 	assertIncludes(contract.workDenial(makeState(), false), "task-1");
+	assertIncludes(contract.workDenial(makeState(), false), "read-only tools stay available");
+	assertIncludes(contract.workDenial(makeState(), false), "before any tool that can modify");
 	assertIncludes(contract.workDenial(makeState({ phase: "held", holdReason: "user" }), false), "/checklist-release");
 	assertIncludes(
 		contract.workDenial(makeState({ phase: "held", holdReason: "user" }), false),

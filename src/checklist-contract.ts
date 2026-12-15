@@ -350,7 +350,7 @@ export class ChecklistContract {
 		if (state?.phase === "open") {
 			const next = state.tasks.find((task) => task.status === "pending");
 			if (next) {
-				return `No checklist task is in progress, so tools that can modify are blocked; read-only tools stay available. Call checklist update (checklistId ${state.checklistId}, revision ${state.revision}, taskId ${next.taskId}, status in_progress) on its own before any other tool, or end the turn if the rest needs a user decision.`;
+				return `No checklist task is in progress, so tools that can modify are blocked; read-only tools stay available. Call checklist update (checklistId ${state.checklistId}, revision ${state.revision}, taskId ${next.taskId}, status in_progress) on its own before any tool that can modify, or end the turn if the rest needs a user decision.`;
 			}
 			return ackValid
 				? "Every checklist task is finished and acknowledged; reply to the user and end the turn so the list completes. New work needs a new user request."

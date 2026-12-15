@@ -11,7 +11,7 @@ a later user instruction changes priorities. An addition must cite the latest
 user prompt, so the list cannot grow on the model's own initiative.
 
 Every tool that can modify its environment is blocked until an open list has a
-task in progress; read-only tools stay available, a hidden reminder after each
+task in progress; read-only tools stay available; a hidden reminder after each
 tool turn names that task, and a completed list's closing summary is shown at
 every settle.
 
@@ -129,9 +129,10 @@ message cannot rely on each other: a sibling executed before that `update` is
 blocked and recovers on the next turn.
 
 A held list blocks modifying tools until `/checklist-release`; so do a
-completed or dismissed list and a branch with no list. The denial names the exact call that
-unblocks the agent. A state fault does not block, because every transition is
-already refused on a faulted branch. Plain-text replies are never gated.
+completed or dismissed list and a branch with no list. The denial names the
+exact call that unblocks the agent. A state fault does not block, because every
+transition is already refused on a faulted branch. Plain-text replies are never
+gated.
 
 A tool another extension declares as its own prerequisite's escape stays
 reachable: `annotations.piGateEscape = { version: 1, admits: [...] }`, read from

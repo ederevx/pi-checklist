@@ -10,6 +10,7 @@ import {
 	boundary,
 	preEntry,
 	test,
+	turnEnd,
 	userEntry,
 } from "./harness.ts";
 
@@ -185,6 +186,31 @@ test("a replacement needs its own acknowledgement before the run can settle", as
 	ackPair(session.entries, view.details.state.checklistId, view.details.state.revision, 2);
 	const settled = (await pi.fire("agent_before_settle", boundary(), ctx))[0] as { continue?: boolean };
 	assertEq(settled.continue, undefined, "a fresh acknowledgement lets the run settle");
+});
+
+test("work is blocked until a task is in progress", async () => {
+	const { pi, ctx, session } = setup();
+	session.add(userEntry("u1"), preEntry("pre-1"));
+	await pi.tool("checklist", { action: "create", anchorId: "u1", title: "Ship", tasks: ["build"] }, ctx);
+	const blocked = await pi.fire("tool_call", { type: "tool_call", toolName: "bash", toolCallId: "w1", input: {} }, ctx);
+	assertEq((blocked[0] as { block?: boolean }).block, true, "work waits for a task in progress");
+	const view = (await pi.tool("checklist", { action: "list" }, ctx)) as {
+		details: { state: { checklistId: string; revision: number; tasks: Array<{ taskId: string }> } };
+	};
+	await pi.tool("checklist", {
+		action: "update",
+		checklistId: view.details.state.checklistId,
+		revision: view.details.state.revision,
+		taskId: view.details.state.tasks[0].taskId,
+		status: "in_progress",
+	}, ctx);
+	const passes = await pi.fire("tool_call", { type: "tool_call", toolName: "bash", toolCallId: "w2", input: {} }, ctx);
+	assertEq((passes[0] as { block?: boolean } | undefined)?.block, undefined, "work passes once a task is in progress");
+	const reminder = (await pi.fire("turn_end", turnEnd(), ctx))[0] as {
+		entries: Array<{ display?: boolean; content?: string }>;
+	};
+	assertEq(reminder.entries[0].display, false, "the reminder is hidden from the user");
+	assert(String(reminder.entries[0].content).includes("in progress"), "the reminder names the task in progress");
 });
 
 test("pi-consult's implementation gate sees these tools as ordinary callables", () => {

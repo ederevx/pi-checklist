@@ -6,23 +6,162 @@ import {
 	FakePi,
 	FakeSession,
 	assertEq,
+	assertIncludes,
+	makeState,
 	preEntry,
+	stateEvent,
 	test,
+	userEntry,
 } from "./harness.ts";
 
-function decide(session: FakeSession, toolName: string, input: Record<string, unknown>, toolCallId = "call-1") {
+type Tool = Record<string, unknown> & { name: string };
+
+function decide(
+	session: FakeSession,
+	toolName: string,
+	input: Record<string, unknown>,
+	toolCallId = "call-1",
+	tools: Tool[] = [],
+): unknown {
 	const pi = new FakePi(session);
+	for (const tool of tools) pi.registerTool(tool);
 	const gate = new ChecklistGate(new ReceiptLedger(pi as never), new ChecklistContract());
+	gate.register(pi as never);
 	return gate.decide(
 		{ type: "tool_call", toolName, toolCallId, input } as never,
 		new FakeContext(session) as never,
 	);
 }
 
-test("unrelated tools always pass", () => {
+function progressing(revision = 2): ReturnType<typeof makeState> {
+	return makeState({
+		revision,
+		tasks: [
+			{ taskId: "task-1", title: "first", status: "in_progress", note: null, sourceAnchorId: null },
+			{ taskId: "task-2", title: "second", status: "pending", note: null, sourceAnchorId: null },
+		],
+	});
+}
+
+function inProgress(session: FakeSession): void {
+	session.add(
+		userEntry("u1"),
+		preEntry("pre-1"),
+		stateEvent("e1", "create", null, makeState()),
+		stateEvent("e2", "update", makeState(), progressing()),
+	);
+}
+
+test("work tools are blocked without a list", () => {
 	const session = new FakeSession();
+	for (const name of ["bash", "edit", "read", "ls"]) {
+		const result = decide(session, name, { path: "x" }) as { block?: boolean; reason?: string };
+		assertEq(result.block, true, `${name} must be blocked`);
+		assertIncludes(String(result.reason), "pre_checklist", `${name}'s denial names the next call`);
+	}
+});
+
+test("work passes while an open list has a task in progress", () => {
+	const session = new FakeSession();
+	inProgress(session);
 	assertEq(decide(session, "bash", { command: "true" }), undefined);
-	assertEq(decide(session, "edit", { path: "x" }), undefined);
+	assertEq(decide(session, "read", { path: "x" }), undefined);
+});
+
+test("a list without a task in progress blocks work", () => {
+	const session = new FakeSession();
+	session.add(userEntry("u1"), preEntry("pre-1"), stateEvent("e1", "create", null, makeState()));
+	const result = decide(session, "bash", { command: "true" }) as { block?: boolean; reason?: string };
+	assertEq(result.block, true);
+	assertIncludes(String(result.reason), "status in_progress");
+});
+
+test("closed, held, and dismissed lists block work", () => {
+	const rows: Array<[string, () => FakeSession]> = [
+		[
+			"a held list",
+			() => {
+				const session = new FakeSession();
+				inProgress(session);
+				session.add(
+					stateEvent(
+						"e3",
+						"hold",
+						progressing(),
+						{ ...progressing(3), phase: "held", holdReason: "user" },
+						{ reason: "user" },
+					),
+				);
+				return session;
+			},
+		],
+		[
+			"a completed list",
+			() => {
+				const session = new FakeSession();
+				const one = makeState({
+					tasks: [{ taskId: "task-1", title: "first", status: "pending", note: null, sourceAnchorId: null }],
+				});
+				const done = {
+					...one,
+					tasks: [{ taskId: "task-1", title: "first", status: "done", note: "ok", sourceAnchorId: null }],
+				};
+				session.add(
+					userEntry("u1"),
+					preEntry("pre-1"),
+					stateEvent("e1", "create", null, one),
+					stateEvent("e2", "update", one, { ...done, revision: 2 }),
+					stateEvent("e3", "complete", { ...done, revision: 2 }, { ...done, revision: 3, phase: "completed" }),
+				);
+				return session;
+			},
+		],
+		[
+			"a dismissed list",
+			() => {
+				const session = new FakeSession();
+				const open = makeState();
+				session.add(
+					userEntry("u1"),
+					preEntry("pre-1"),
+					stateEvent("e1", "create", null, open),
+					stateEvent(
+						"e2",
+						"dismiss_list",
+						open,
+						{ ...open, revision: 2, phase: "dismissed", holdReason: "superseded" },
+						{ reason: "superseded" },
+					),
+				);
+				return session;
+			},
+		],
+	];
+	for (const [label, build] of rows) {
+		const result = decide(build(), "bash", { command: "true" }) as { block?: boolean };
+		assertEq(result?.block, true, label);
+	}
+});
+
+test("a state fault does not block work", () => {
+	const session = new FakeSession();
+	session.add({ type: "custom", id: "bad", customType: "pi-checklist-state", data: { schema: 99 } });
+	assertEq(decide(session, "bash", { command: "true" }), undefined);
+});
+
+test("a declared escape passes and a malformed one does not", () => {
+	const session = new FakeSession();
+	const escaped: Tool = {
+		name: "pre_consult",
+		annotations: { piGateEscape: { version: 1, admits: ["pre_consult"] } },
+	};
+	assertEq(decide(session, "pre_consult", {}, "call-1", [escaped]), undefined);
+	const stale: Tool = {
+		name: "pre_consult",
+		annotations: { piGateEscape: { version: 2, admits: ["pre_consult"] } },
+	};
+	const result = decide(session, "pre_consult", {}, "call-2", [stale]) as { block?: boolean };
+	assertEq(result.block, true);
 });
 
 test("pre_checklist and checklist list pass before acknowledgement", () => {
@@ -33,10 +172,10 @@ test("pre_checklist and checklist list pass before acknowledgement", () => {
 
 test("checklist mutations are blocked before acknowledgement", () => {
 	const session = new FakeSession();
-	const result = decide(session, "checklist", { action: "create" });
-	assertEq((result as { block: boolean }).block, true);
-	const ack = decide(session, "checklist", { action: "ack" });
-	assertEq((ack as { block: boolean }).block, true);
+	const result = decide(session, "checklist", { action: "create" }) as { block: boolean };
+	assertEq(result.block, true);
+	const ack = decide(session, "checklist", { action: "ack" }) as { block: boolean };
+	assertEq(ack.block, true);
 });
 
 test("checklist mutations pass after a pre receipt", () => {
@@ -49,7 +188,7 @@ test("nested calls are blocked for both tools", () => {
 	const session = new FakeSession();
 	session.add(preEntry("pre-1"));
 	for (const name of ["checklist", "pre_checklist"]) {
-		const result = decide(session, name, { action: "list" }, "parent/nested");
-		assertEq((result as { block: boolean }).block, true);
+		const result = decide(session, name, { action: "list" }, "parent/nested") as { block: boolean };
+		assertEq(result.block, true);
 	}
 });

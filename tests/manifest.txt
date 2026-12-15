@@ -7,8 +7,10 @@ pre-checklist.test.ts
 receipt-ledger.test.ts
 checklist-tool.test.ts
 checklist-gate.test.ts
+tool-gate-escapes.test.ts
 acknowledgement.test.ts
 settle-gate.test.ts
+turn-reminder.test.ts
 commands.test.ts
 session-lifecycle.test.ts
 integration.test.ts

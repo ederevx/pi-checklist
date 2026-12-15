@@ -66,3 +66,50 @@ test("unresolved notice names the missing condition", () => {
 	assertIncludes(contract.unresolvedNotice(state, "missing_ack", false), "missing acknowledgement");
 	assertIncludes(contract.unresolvedNotice(state, "unfinished", true), "remaining tasks");
 });
+
+test("catalogue gates work on a task in progress", () => {
+	const text = contract.catalogue(null);
+	for (const line of [
+		"blocked until an open list",
+		"in its own call",
+		"intermediate step",
+		"closing summary",
+		"keep the last task",
+	]) assertIncludes(text, line);
+});
+
+test("workDenial names the unblocking call per state", () => {
+	assertIncludes(contract.workDenial(null, false), "pre_checklist (acknowledge: true)");
+	assertIncludes(contract.workDenial(makeState(), false), "status in_progress");
+	assertIncludes(contract.workDenial(makeState(), false), "task-1");
+	assertIncludes(contract.workDenial(makeState({ phase: "held", holdReason: "user" }), false), "/checklist-release");
+	const finished = makeState({
+		tasks: [{ taskId: "t", title: "one", status: "done", note: "ok", sourceAnchorId: null }],
+	});
+	assertIncludes(contract.workDenial(finished, false), "checklist ack");
+	assertIncludes(contract.workDenial(finished, true), "end the turn");
+});
+
+test("reminder always carries the task bounds", () => {
+	const state = makeState({
+		tasks: [{ taskId: "task-1", title: "first", status: "in_progress", note: null, sourceAnchorId: null }],
+	});
+	const text = contract.reminder(state, false);
+	assertIncludes(text, "in progress - #task-1 first");
+	assertIncludes(text, "within the bounds");
+	assertIncludes(text, "move on to the next task");
+	assertIncludes(text, "intermediate step");
+	assertIncludes(text, "never do unlisted work");
+});
+
+test("closingSummary is short and names the tasks", () => {
+	const state = makeState({
+		phase: "completed",
+		tasks: [{ taskId: "t", title: "one", status: "done", note: "ok", sourceAnchorId: null }],
+	});
+	const text = contract.closingSummary(state, "reviewed");
+	assertIncludes(text, "Checklist completed: Work");
+	assertIncludes(text, "reviewed");
+	assertIncludes(text, "[done] one");
+	assertIncludes(contract.closingSummary(state, null), "No closing summary");
+});

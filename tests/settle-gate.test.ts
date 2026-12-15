@@ -45,6 +45,16 @@ function open(session: FakeSession, overrides: Partial<ChecklistState> = {}): vo
 	session.add(userEntry("u1"), preEntry("pre-1"), stateEvent("e1", "create", null, state(overrides)));
 }
 
+function completed(session: FakeSession): void {
+	const done = state({
+		tasks: [{ taskId: "t1", title: "one", status: "done", note: "ok" }],
+	});
+	open(session);
+	session.add(stateEvent("e2", "update", state(), { ...done, revision: 2 }));
+	ackPair(session.entries, "list-1", 2, 1);
+	session.add(stateEvent("e3", "complete", { ...done, revision: 2 }, { ...done, revision: 3, phase: "completed" }));
+}
+
 test("a boundary that cannot report is left alone", () => {
 	const rows: Array<[string, () => unknown]> = [
 		[
@@ -82,6 +92,14 @@ test("a boundary that cannot report is left alone", () => {
 			() => {
 				const { session, gate, ctx } = setup();
 				open(session);
+				return gate.decide(boundary("completed", { continue: true }) as never, ctx as never);
+			},
+		],
+		[
+			"a completed list under another extension's continuation",
+			() => {
+				const { session, gate, ctx } = setup();
+				completed(session);
 				return gate.decide(boundary("completed", { continue: true }) as never, ctx as never);
 			},
 		],
@@ -125,10 +143,28 @@ test("a finished and acknowledged list completes without continuing", () => {
 		entries: Array<{ type: string; customType?: string; data?: { operation: string; state: ChecklistState } }>;
 	};
 	assertEq(result.continue, undefined);
+	assertEq(result.entries.length, 2, "the completion and its closing summary");
 	assertEq(result.entries[0].customType, "pi-checklist-state");
 	assertEq(result.entries[0].data?.operation, "complete");
 	assertEq(result.entries[0].data?.state.phase, "completed");
 	assertEq(result.entries[0].data?.state.revision, 3);
+});
+
+test("a completed list reports its closing summary at every settle", () => {
+	const { session, gate, ctx } = setup();
+	completed(session);
+	for (const attempt of [1, 2]) {
+		const result = gate.decide(boundary() as never, ctx as never) as {
+			entries: Array<{ customType?: string; display?: boolean; content?: string; details?: { reason?: string } }>;
+		};
+		assertEq(result.entries.length, 1, `settle ${attempt} reports the summary alone`);
+		assertEq(result.entries[0].customType, "pi-checklist-notice");
+		assertEq(result.entries[0].display, true);
+		assertEq(result.entries[0].details?.reason, "summary");
+		assertIncludes(String(result.entries[0].content), "Checklist completed: Work");
+		assertIncludes(String(result.entries[0].content), "reviewed");
+		assertIncludes(String(result.entries[0].content), "[done] one");
+	}
 });
 
 test("a repeated settle reports the notice again without a second audit entry", () => {

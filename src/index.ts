@@ -16,6 +16,7 @@ import { PreChecklistTool } from "./pre-checklist-tool.ts";
 import { ReceiptLedger } from "./receipt-ledger.ts";
 import { SessionLifecycle } from "./session-lifecycle.ts";
 import { SettleGate } from "./settle-gate.ts";
+import { TurnReminder } from "./turn-reminder.ts";
 
 export class ChecklistExtension {
 	register(pi: ExtensionAPI): void {
@@ -24,6 +25,7 @@ export class ChecklistExtension {
 		new PreChecklistTool(ledger, contract).register(pi);
 		new ChecklistTool(ledger, contract).register(pi);
 		new ChecklistGate(ledger, contract).register(pi);
+		new TurnReminder(ledger, contract).register(pi);
 		new SettleGate(ledger, contract).register(pi);
 		new SessionLifecycle(pi, ledger, contract).register();
 		new ChecklistCommands(pi, ledger, contract).register();

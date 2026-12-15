@@ -1,10 +1,10 @@
 /**
  * pi-checklist — settlement enforcement.
  *
- * One `agent_before_settle` handler owns the report of an open list. It never
- * forces a continuation: the model decides when a run continues, and a list
- * left open settles with a visible notice for a later turn. Aborts and errors
- * pass through untouched.
+ * One `agent_before_settle` handler owns the report of an open list and the
+ * closing summary of a completed one. It never forces a continuation: the
+ * model decides when a run continues, and a list left open settles with a
+ * visible notice for a later turn. Aborts and errors pass through untouched.
  */
 
 import { randomUUID } from "node:crypto";
@@ -51,6 +51,9 @@ export class SettleGate {
 		);
 		const state = view.state;
 		if (view.fault) return this.unresolved(event, view, state, "state_fault");
+		if (state?.phase === "completed" && !event.continue) {
+			return { entries: [...event.entries, this.closing(view, state)] };
+		}
 		if (!state || state.phase !== "open") return undefined;
 		const allTerminal = state.tasks.every(
 			(task) => task.status === "done" || task.status === "dismissed",
@@ -58,7 +61,9 @@ export class SettleGate {
 		if (allTerminal && view.ackValid) {
 			const completion = this.ledger.completionDraft(view);
 			if (!completion) return undefined;
-			return { entries: [...event.entries, completion.draft as SessionBoundaryDraft] };
+			const entries = [...event.entries, completion.draft as SessionBoundaryDraft];
+			if (!event.continue) entries.push(this.closing(view, completion.state));
+			return { entries };
 		}
 		// Another extension already owns this boundary; leave its decision alone.
 		if (event.continue) return undefined;
@@ -90,21 +95,15 @@ export class SettleGate {
 					: this.contract.unresolvedNotice(state, reason, view.ackValid);
 		const entries: SessionBoundaryDraft[] = [];
 		if (state && !audited) entries.push(this.audit(view, state, "unresolved", reason));
-		entries.push({
-			type: "custom_message",
-			customType: ChecklistContract.NOTICE_TYPE,
-			content: text,
-			display: true,
-			details: {
-				schema: SCHEMA,
-				kind: "notice",
-				anchorId: view.anchorId,
-				checklistId: state?.checklistId ?? null,
-				revision: state?.revision ?? null,
-				reason,
-			},
-		});
+		entries.push(this.contract.notice(text, true, view.anchorId, state, reason));
 		return { entries: [...event.entries, ...entries] };
+	}
+
+	/** The closing summary a completed list reports at every settle. */
+	private closing(view: ChecklistView, state: ChecklistState): SessionBoundaryDraft {
+		const summary = view.ack?.checklistId === state.checklistId ? view.ack.summary : null;
+		const text = this.contract.closingSummary(state, summary);
+		return this.contract.notice(text, true, view.anchorId, state, "summary");
 	}
 
 	private audit(

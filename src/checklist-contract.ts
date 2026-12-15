@@ -306,10 +306,15 @@ export class ChecklistContract {
 		return lines.join("\n");
 	}
 
+	/** A task as rendered inside a sentence, without a doubled final period. */
+	private label(task: ChecklistTask): string {
+		return `#${task.taskId} ${task.title.replace(/\.+$/, "")}`;
+	}
+
 	/** Short one-line status used by notices and commands. */
 	brief(state: ChecklistState): string {
 		const pending = state.tasks.filter((task) => task.status !== "done" && task.status !== "dismissed");
-		const remaining = pending.length === 0 ? "none" : pending.map((task) => `#${task.taskId} ${task.title}`).join("; ");
+		const remaining = pending.length === 0 ? "none" : pending.map((task) => this.label(task)).join("; ");
 		return `Checklist ${state.checklistId} revision ${state.revision} remains ${state.phase}; remaining: ${remaining}.`;
 	}
 
@@ -357,7 +362,7 @@ export class ChecklistContract {
 		const active = this.active(state);
 		if (active.length === 0) return `Checklist reminder: ${this.workDenial(state, ackValid)}`;
 		return [
-			`Checklist reminder: in progress - ${active.map((task) => `#${task.taskId} ${task.title}`).join("; ")}.`,
+			`Checklist reminder: in progress - ${active.map((task) => this.label(task)).join("; ")}.`,
 			"Keep every call within the bounds of this task. When it is finished, mark it done",
 			"with evidence and move on to the next task. If an intermediate step is needed,",
 			"record it on this task with checklist update and a note, or end the turn and ask",
@@ -367,7 +372,7 @@ export class ChecklistContract {
 
 	/** Visible text at every settle after a list completes. */
 	closingSummary(state: ChecklistState, summary: string | null): string {
-		const tasks = state.tasks.map((task) => `[${task.status}] ${task.title}`).join("; ");
+		const tasks = state.tasks.map((task) => `[${task.status}] ${task.title.replace(/\.+$/, "")}`).join("; ");
 		return `Checklist completed: ${state.title}. ${summary ?? "No closing summary was recorded."} Tasks: ${tasks}.`;
 	}
 

@@ -113,3 +113,22 @@ test("closingSummary is short and names the tasks", () => {
 	assertIncludes(text, "[done] one");
 	assertIncludes(contract.closingSummary(state, null), "No closing summary");
 });
+
+test("a title ending in a period renders with one", () => {
+	const state = makeState({
+		tasks: [{ taskId: "task-1", title: "Confirm the release.", status: "in_progress", note: null, sourceAnchorId: null }],
+	});
+	const text = contract.reminder(state, false);
+	assertIncludes(text, "in progress - #task-1 Confirm the release. Keep");
+	assertNotIncludes(text, "release..");
+	const oneLine = contract.brief(state);
+	assertIncludes(oneLine, "#task-1 Confirm the release");
+	assertNotIncludes(oneLine, "release..");
+	const done = makeState({
+		phase: "completed",
+		tasks: [{ taskId: "t", title: "one.", status: "done", note: "ok", sourceAnchorId: null }],
+	});
+	const summary = contract.closingSummary(done, "reviewed");
+	assertIncludes(summary, "[done] one.");
+	assertNotIncludes(summary, "one..");
+});

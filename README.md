@@ -7,8 +7,10 @@ acknowledges the refreshed list at every task or turn end, and a list left
 open at the end of a turn is reported as unresolved and stays open for a later
 turn. Settlement is never forced: the agent decides when to continue. The user
 holds, releases, or dismisses a list; the model may dismiss or replace one when
-a later user instruction changes priorities. An addition must cite the latest
-user prompt, so the list cannot grow on the model's own initiative.
+a later user instruction changes priorities. Ordinary additions must cite the
+latest user prompt, so the list cannot grow arbitrarily; the model may append a
+task within the initiating prompt's scope or directly related to it with
+`amend`.
 
 Every tool that can modify its environment is blocked until an open list has a
 task in progress; read-only tools stay available; a hidden reminder after each
@@ -38,8 +40,9 @@ The package has no runtime dependencies; it uses the host-provided
    prompt, a title, and one to as many task titles as the tool accepts. That
    prompt must follow the
    latest checklist revision, and every task must be necessary to complete it:
-   batch the whole initial set in this one call, because another addition needs
-   another user prompt.
+   batch the whole initial set in this one call. Later, `amend` appends one
+   pending task within that request's scope or directly related to fulfilling
+   it, citing an unfinished task and a reason, without another user prompt.
 3. Set a task `in_progress` with `update`, in a call of its own, before any
    tool that can modify: such tools are blocked until an open list has one.
    Mark it `done` with a completion note naming the evidence, then move to the
@@ -61,7 +64,8 @@ result so the acknowledgement covers that work.
 |---|---|
 | `pre_checklist` | Acknowledge the contract for the session and return the catalogue; refuses nested calls. |
 | `checklist create` | Start a list with 1–10 tasks, citing the latest user prompt as `anchorId`. Refused while another list is open or held; use `replace`. |
-| `checklist add` | Append one task, citing a user prompt that follows the latest revision. Ten task records are the hard maximum, including done and dismissed tasks; `remove` frees a place. |
+| `checklist add` | Append one task, citing a new user prompt that follows the latest revision. Ten task records are the hard maximum, including done and dismissed tasks; `remove` frees a place. |
+| `checklist amend` | Append one pending task within the originating request's scope or directly related to fulfilling it. Supply `checklistId`, `revision`, an unfinished `taskId`, `title` and `reason`; the task inherits its source and no fresh prompt is required. |
 | `checklist update` | Set a task's status and note. `done` requires a note. |
 | `checklist remove` | Drop a completed task's record to make room for another; an unfinished task is refused, and a list keeps at least one task. |
 | `checklist dismiss` | Dismiss one task (`taskId`) or the whole list, citing a reason and the `anchorId` of the user message that changed priorities. |
@@ -81,10 +85,17 @@ new task records that message as its immutable `sourceAnchorId`, which a later
 snapshot cannot rewrite. Because every mutation consumes the opportunity, a
 second addition under the same prompt is refused (`NEW_USER_PROMPT_REQUIRED`),
 as is a stale or non-user anchor (`ANCHOR_STALE`, `ANCHOR_INVALID`) and a branch
-with no user prompt at all (`USER_PROMPT_REQUIRED`). This ordering rule cannot
-judge whether the task text serves the cited prompt; a task attributed to a
-valid prompt but unrelated to it remains a contract violation, not something
-the extension can detect.
+with no user prompt at all (`USER_PROMPT_REQUIRED`).
+
+`amend` adds one task without a fresh prompt. It requires an unfinished related
+`taskId` and a `reason`, derives the source from that task, and requires the
+source user prompt to remain the latest prompt on the branch and the related
+task to be pending or in progress. It records `relatedTaskId` and the inherited
+`anchorId` on the amendment event and appends a pending task with the same
+`sourceAnchorId`. Provenance cannot judge whether arbitrary task text is
+semantically related to the prompt; a task outside the request remains a
+contract violation, and the model must ask the user when the relationship is
+uncertain.
 
 ## User controls
 
@@ -143,11 +154,16 @@ gate blocks `checklist` must declare its unblock tool the same way.
 After every turn that ran a tool, a hidden notice names the task in progress
 and repeats the rule: stay within that task's bounds, mark it done with
 evidence and move on, and record a needed intermediate step on the task with
-`update` and a note, or end the turn and ask the user to add it. An
-intermediate step is a note rather than a new task because `add` needs a fresh
-user prompt. Deviation is not detected semantically; the bounds text is the
-reminder's constant part. When nothing is in progress, the notice names the
-call that unblocks work instead.
+`update` and a note, or use `amend` for a distinct task within the originating
+request's scope or directly related to fulfilling it. Deviation is not detected
+semantically; the bounds text is the reminder's constant part. When nothing is
+in progress, the notice names the call that unblocks work instead.
+
+When only one unfinished task remains and it is `in_progress`, the successful
+`update` result that made it so and every later hidden reminder carry the
+closing warning: finish all work, verification, and any closing consultation
+before marking it done, because once the checklist closes it accepts no more
+tasks and modifying tools are blocked until a new user prompt.
 
 ## Acknowledgement and settlement
 
@@ -176,8 +192,9 @@ rebuilt from the active branch on every call, never from a compaction summary.
 A transition written before the addition policy carries no policy version and
 its tasks no source; they render `[source: legacy]`, stay editable and
 completable, and keep that absent source through later snapshots, but they can
-never authorize a new task. A historical transition after a current one is a
-state fault, and so is a current snapshot whose task omits its source.
+never authorize a new task. Policies are monotonic: 1 is historical, 2 adds
+sourced tasks, and 3 adds validated amendments; a lower policy after a higher one
+is a state fault, and so is a current snapshot whose task omits its source.
 Compaction re-injects the current list into model context, and `/tree` restores
 the selected branch's tasks and holds.
 

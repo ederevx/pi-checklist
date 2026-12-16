@@ -491,10 +491,10 @@ async function list(pi: FakePi, ctx: FakeContext): Promise<{
 	checklistId: string;
 	revision: number;
 	phase: string;
-	tasks: Array<{ taskId: string; status: string }>;
+	tasks: Array<{ taskId: string; status: string; sourceAnchorId?: string | null }>;
 }> {
 	const state = (await pi.tool("checklist", { action: "list" }, ctx)) as {
-		details: { state: { checklistId: string; revision: number; phase: string; tasks: Array<{ taskId: string; status: string }> } };
+		details: { state: { checklistId: string; revision: number; phase: string; tasks: Array<{ taskId: string; status: string; sourceAnchorId?: string | null }> } };
 	};
 	return state.details.state;
 }
@@ -603,4 +603,112 @@ test("list exposes the latest user anchor and each task's source", async () => {
 	assertEq(view.details.state.tasks[0].sourceAnchorId, "u1");
 	assertIncludes(view.content[0].text, "Latest user message anchorId: u1");
 	assertIncludes(view.content[0].text, "[source: u1]");
+});
+
+test("amend appends a scoped task without a new prompt and announces it", async () => {
+	const { pi, ctx } = setup();
+	await pi.tool("checklist", { action: "create", anchorId: "u1", title: "Work", tasks: ["one"] }, ctx);
+	const state = await list(pi, ctx);
+	const result = (await pi.tool("checklist", {
+		action: "amend",
+		checklistId: state.checklistId,
+		revision: state.revision,
+		taskId: state.tasks[0].taskId,
+		title: "two",
+		reason: "regression coverage for the requested fix",
+	}, ctx)) as { details: { kind: string; action?: string; revision: number }; content: Array<{ text: string }> };
+	assertEq(result.details.kind, "mutation");
+	assertEq(result.details.action, "amend");
+	assertEq(result.details.revision, 2);
+	const after = await list(pi, ctx);
+	assertEq(after.tasks.length, 2);
+	assertEq(after.tasks[1].status, "pending");
+	assertEq(after.tasks[1].sourceAnchorId, "u1");
+	assertEq(pi.messages.length, 1, "one visible notice");
+	const sent = pi.messages[0].message as { content: string; display: boolean; details: { reason: string } };
+	assertIncludes(sent.content, "Model amended checklist");
+	assertIncludes(sent.content, "related to task");
+	assertIncludes(sent.content, "regression coverage for the requested fix");
+	assertEq(sent.details.reason, "model-transition");
+	assertEq(sent.display, true);
+	assertEq((pi.messages[0].options as { triggerTurn?: boolean }).triggerTurn, false);
+});
+
+test("amend rejects fields it does not own and invalid scope references", async () => {
+	const { pi, ctx } = setup();
+	await pi.tool("checklist", { action: "create", anchorId: "u1", title: "Work", tasks: ["one"] }, ctx);
+	const state = await list(pi, ctx);
+	const unowned = (await pi.tool("checklist", {
+		action: "amend",
+		checklistId: state.checklistId,
+		revision: state.revision,
+		taskId: state.tasks[0].taskId,
+		title: "two",
+		reason: "related",
+		anchorId: "u1",
+	}, ctx)) as { details: { code?: string; message?: string } };
+	assertEq(unowned.details.code, "INVALID_ARGS");
+	assertIncludes(unowned.details.message ?? "", '"anchorId"');
+	const unknown = (await pi.tool("checklist", {
+		action: "amend",
+		checklistId: state.checklistId,
+		revision: state.revision,
+		taskId: "missing",
+		title: "two",
+		reason: "related",
+	}, ctx)) as { details: { code?: string } };
+	assertEq(unknown.details.code, "UNKNOWN_TASK");
+	const blank = (await pi.tool("checklist", {
+		action: "amend",
+		checklistId: state.checklistId,
+		revision: state.revision,
+		taskId: state.tasks[0].taskId,
+		title: "two",
+		reason: "  ",
+	}, ctx)) as { details: { code?: string } };
+	assertEq(blank.details.code, "REASON_REQUIRED");
+});
+
+test("update warns when the last unfinished task enters or becomes the only active task", async () => {
+	const { pi, ctx } = setup();
+	await pi.tool("checklist", { action: "create", anchorId: "u1", title: "Work", tasks: ["one"] }, ctx);
+	let state = await list(pi, ctx);
+	const single = (await pi.tool("checklist", {
+		action: "update",
+		checklistId: state.checklistId,
+		revision: state.revision,
+		taskId: state.tasks[0].taskId,
+		status: "in_progress",
+	}, ctx)) as { content: Array<{ text: string }> };
+	assertIncludes(single.content[0].text, "This is the last unfinished task");
+	assertIncludes(single.content[0].text, "cannot perform more tasks on it");
+
+	const second = setup();
+	await second.pi.tool("checklist", { action: "create", anchorId: "u1", title: "Work", tasks: ["one", "two"] }, second.ctx);
+	state = await list(second.pi, second.ctx);
+	await second.pi.tool("checklist", {
+		action: "update",
+		checklistId: state.checklistId,
+		revision: state.revision,
+		taskId: state.tasks[0].taskId,
+		status: "in_progress",
+	}, second.ctx);
+	state = await list(second.pi, second.ctx);
+	await second.pi.tool("checklist", {
+		action: "update",
+		checklistId: state.checklistId,
+		revision: state.revision,
+		taskId: state.tasks[1].taskId,
+		status: "in_progress",
+	}, second.ctx);
+	state = await list(second.pi, second.ctx);
+	const remaining = (await second.pi.tool("checklist", {
+		action: "update",
+		checklistId: state.checklistId,
+		revision: state.revision,
+		taskId: state.tasks[0].taskId,
+		status: "done",
+		note: "first done",
+	}, second.ctx)) as { content: Array<{ text: string }> };
+	assertIncludes(remaining.content[0].text, "This is the last unfinished task");
 });

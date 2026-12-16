@@ -16,11 +16,13 @@ import {
 	ChecklistContract,
 	CONTRACT_VERSION,
 	MAX_TASKS,
+	POLICY_VERSION,
 	SCHEMA,
 	type Acknowledgement,
 	type BranchEntry,
 	type ChecklistDetails,
 	type ChecklistOperation,
+	type ChecklistPolicyVersion,
 	type ChecklistState,
 	type ChecklistView,
 	type NoticeDetails,
@@ -44,6 +46,15 @@ export type TransitionCommand =
 			actor: "model";
 	  }
 	| { kind: "add"; checklistId: string; revision: number; title: string; anchorId: string; actor: "model" }
+	| {
+			kind: "amend";
+			checklistId: string;
+			revision: number;
+			taskId: string;
+			title: string;
+			reason: string;
+			actor: "model";
+	  }
 	| {
 			kind: "update";
 			checklistId: string;
@@ -127,7 +138,7 @@ export class ReceiptLedger {
 		let state: ChecklistState | null = null;
 		let fault: string | null = null;
 		let stateIndex = -1;
-		let seenPolicy2 = false;
+		let highestPolicy: ChecklistPolicyVersion = 1;
 
 		for (let index = 0; index < branch.length; index += 1) {
 			const entry = branch[index];
@@ -146,11 +157,12 @@ export class ReceiptLedger {
 			}
 			const event = read.event;
 			if (!event) continue;
-			if ((event.policyVersion ?? 1) === 1 && seenPolicy2) {
+			const policy = event.policyVersion ?? 1;
+			if (policy < highestPolicy) {
 				fault = "a historical transition follows a current one";
 				break;
 			}
-			if (event.policyVersion === 2) seenPolicy2 = true;
+			highestPolicy = policy;
 			const issue = this.transitionIssue({
 				previous: state,
 				event,
@@ -269,7 +281,7 @@ export class ReceiptLedger {
 		const next: ChecklistState = { ...state, revision: state.revision + 1, phase: "completed" };
 		const event: StateEvent = {
 			schema: SCHEMA,
-			policyVersion: 2,
+			policyVersion: POLICY_VERSION,
 			eventId: randomUUID(),
 			operation: "complete",
 			actor: "gate",
@@ -287,7 +299,7 @@ export class ReceiptLedger {
 		const data = this.record(entry.data);
 		if (!data || data.schema !== SCHEMA) return { fault: "unsupported pi-checklist state record" };
 		const policy = data.policyVersion === undefined ? 1 : data.policyVersion;
-		if (policy !== 1 && policy !== 2) return { fault: "unsupported pi-checklist policy version" };
+		if (policy !== 1 && policy !== 2 && policy !== 3) return { fault: "unsupported pi-checklist policy version" };
 		const state = this.readState(data.state, policy);
 		if (!state) return { fault: "malformed pi-checklist state snapshot" };
 		if (
@@ -303,10 +315,17 @@ export class ReceiptLedger {
 		if (data.previousRevision !== null && typeof data.previousRevision !== "number") {
 			return { fault: "malformed pi-checklist revision record" };
 		}
+		if (
+			data.relatedTaskId !== undefined &&
+			data.relatedTaskId !== null &&
+			typeof data.relatedTaskId !== "string"
+		) {
+			return { fault: "malformed pi-checklist amendment record" };
+		}
 		return {
 			event: {
 				schema: SCHEMA,
-				policyVersion: policy as 1 | 2,
+				policyVersion: policy as ChecklistPolicyVersion,
 				eventId: data.eventId,
 				operation: data.operation as StateEvent["operation"],
 				actor: data.actor as StateEvent["actor"],
@@ -315,6 +334,7 @@ export class ReceiptLedger {
 				preReceiptId: typeof data.preReceiptId === "string" ? data.preReceiptId : null,
 				ackReceiptEntryId: typeof data.ackReceiptEntryId === "string" ? data.ackReceiptEntryId : null,
 				anchorId: typeof data.anchorId === "string" ? data.anchorId : null,
+				relatedTaskId: typeof data.relatedTaskId === "string" ? data.relatedTaskId : null,
 				replacedChecklist: this.readReplaced(data.replacedChecklist),
 				state,
 			},
@@ -343,7 +363,7 @@ export class ReceiptLedger {
 		};
 	}
 
-	private readState(value: unknown, policy: 1 | 2 = 1): ChecklistState | null {
+	private readState(value: unknown, policy: ChecklistPolicyVersion = 1): ChecklistState | null {
 		const state = this.record(value);
 		if (!state) return null;
 		if (
@@ -392,7 +412,7 @@ export class ReceiptLedger {
 	}
 
 	/** A recorded prompt source, or undefined when the record is malformed for its policy. */
-	private sourceAnchor(value: unknown, policy: 1 | 2): string | null | undefined {
+	private sourceAnchor(value: unknown, policy: ChecklistPolicyVersion): string | null | undefined {
 		if (value === undefined) return policy >= 2 ? undefined : null;
 		if (value === null) return null;
 		return typeof value === "string" && value.trim() ? value : undefined;
@@ -409,6 +429,9 @@ export class ReceiptLedger {
 		if (state.revision !== previous.revision + 1) return "transition revision does not advance by one";
 		if (state.title !== previous.title) return "checklist title changed";
 		if (!this.allowedActor(event)) return "transition actor is not allowed";
+		if (event.operation !== "amend" && event.relatedTaskId !== null && event.relatedTaskId !== undefined) {
+			return "amendment metadata on a non-amendment transition";
+		}
 		if (event.operation === "add") {
 			const sourced = this.sourcedAdditionIssue(step);
 			if (sourced) return sourced;
@@ -417,6 +440,10 @@ export class ReceiptLedger {
 		if (taskIssue) return taskIssue;
 		const openIssue = this.openStateIssue(previous, state, event);
 		if (openIssue) return openIssue;
+		if (event.operation === "amend") {
+			const amendment = this.amendmentEventIssue(step);
+			if (amendment) return amendment;
+		}
 		if (event.operation === "hold" && (state.phase !== "held" || !state.holdReason)) return "malformed hold transition";
 		if (event.operation === "release" && (state.phase !== "open" || state.holdReason !== null)) return "malformed release transition";
 		if (event.operation === "dismiss_list" && state.phase !== "dismissed") return "malformed list dismissal";
@@ -467,7 +494,7 @@ export class ReceiptLedger {
 			return "replacement does not describe the checklist it replaced";
 		}
 		if (!event.reason?.trim()) return "replacement has no reason";
-		if ((event.policyVersion ?? 1) === 2) {
+		if ((event.policyVersion ?? 1) >= 2) {
 			const sourced = this.sourcedTasksIssue(step);
 			if (sourced) return sourced;
 		} else {
@@ -504,7 +531,7 @@ export class ReceiptLedger {
 		state: ChecklistState,
 		event: StateEvent,
 	): string | null {
-		if (event.operation !== "add" && event.operation !== "update") return null;
+		if (event.operation !== "add" && event.operation !== "amend" && event.operation !== "update") return null;
 		if (previous.phase !== "open" || state.phase !== "open") return "the change requires an open checklist";
 		return state.holdReason === previous.holdReason ? null : "the change altered the hold reason";
 	}
@@ -620,7 +647,7 @@ export class ReceiptLedger {
 
 	/** A replacement or create introduces tasks that each cite the prompt that sourced them. */
 	private sourcedTasksIssue(step: ReplayStep): string | null {
-		if ((step.event.policyVersion ?? 1) !== 2) return null;
+		if ((step.event.policyVersion ?? 1) < 2) return null;
 		const anchor = this.additionAnchorIssue(step.branch, step.event.anchorId ?? null, step.index, step.previousIndex);
 		if (anchor) return anchor.message;
 		const expected = (step.event.anchorId ?? "").trim();
@@ -631,7 +658,7 @@ export class ReceiptLedger {
 
 	/** The same rule for the one task an add appends. */
 	private sourcedAdditionIssue(step: ReplayStep): string | null {
-		if ((step.event.policyVersion ?? 1) !== 2) return null;
+		if ((step.event.policyVersion ?? 1) < 2) return null;
 		const anchor = this.additionAnchorIssue(step.branch, step.event.anchorId ?? null, step.index, step.previousIndex);
 		if (anchor) return anchor.message;
 		const added = step.event.state.tasks[step.event.state.tasks.length - 1];
@@ -651,11 +678,85 @@ export class ReceiptLedger {
 		return anchor ? this.nextFailure(anchor.code, anchor.message) : null;
 	}
 
+	/** Replay checks for a model amendment event and its inherited source. */
+	private amendmentEventIssue(step: ReplayStep): string | null {
+		const { previous, event } = step;
+		if (!previous) return "amendment has no previous checklist";
+		if ((event.policyVersion ?? 1) !== 3) return "amendment transition requires the current policy";
+		if (
+			event.preReceiptId !== null ||
+			event.ackReceiptEntryId !== null ||
+			(event.replacedChecklist ?? null) !== null
+		) {
+			return "amendment carries metadata it does not own";
+		}
+		const relatedTaskId = event.relatedTaskId?.trim() ?? "";
+		if (!relatedTaskId) return "amendment has no related task";
+		const issue = this.amendmentIssue(previous, step.branch, step.index, relatedTaskId, event.reason ?? "");
+		if (issue) return issue.message;
+		const related = previous.tasks.find((task) => task.taskId === relatedTaskId);
+		if (!related || event.anchorId !== related.sourceAnchorId) {
+			return "amendment anchor does not match its related task source";
+		}
+		const added = event.state.tasks[event.state.tasks.length - 1];
+		if (!added || added.sourceAnchorId !== related.sourceAnchorId) {
+			return "the amended task does not inherit its related task source";
+		}
+		return null;
+	}
+
+	/** An amendment cites an unfinished task whose user-message source is still latest. */
+	private amendmentIssue(
+		state: ChecklistState,
+		branch: readonly BranchEntry[],
+		index: number,
+		taskId: string,
+		reason: string,
+	): { code: string; message: string } | null {
+		if (!reason.trim()) {
+			return {
+				code: "REASON_REQUIRED",
+				message: "An amendment needs a reason explaining how it relates to the originating request.",
+			};
+		}
+		const related = state.tasks.find((task) => task.taskId === taskId);
+		if (!related) return { code: "UNKNOWN_TASK", message: "No such task in this checklist." };
+		if (related.status === "done" || related.status === "dismissed") {
+			return {
+				code: "AMEND_TASK_TERMINAL",
+				message: "An amendment must cite an unfinished task.",
+			};
+		}
+		const anchorId = related.sourceAnchorId;
+		if (!anchorId) {
+			return {
+				code: "SCOPE_SOURCE_REQUIRED",
+				message: "A legacy task has no user-message source to anchor an amendment; ask the user to add the task.",
+			};
+		}
+		const anchorIndex = branch.findIndex((entry) => entry.id === anchorId);
+		if (anchorIndex < 0 || anchorIndex >= index || !this.isUser(branch[anchorIndex])) {
+			return {
+				code: "ANCHOR_INVALID",
+				message: `Related task source ${JSON.stringify(anchorId)} names no user message preceding this amendment on the active branch.`,
+			};
+		}
+		const latestUserIndex = this.lastIndex(branch.slice(0, index), (entry) => this.isUser(entry));
+		if (latestUserIndex !== anchorIndex) {
+			return {
+				code: "ANCHOR_STALE",
+				message: "An amendment's originating user prompt must remain the latest user prompt on this branch.",
+			};
+		}
+		return null;
+	}
+
 	private allowedActor(event: StateEvent): boolean {
 		if (
 			event.operation === "create" ||
 			event.operation === "replace" ||
 			event.operation === "add" ||
+			event.operation === "amend" ||
 			event.operation === "update" ||
 			event.operation === "remove_task"
 		) {
@@ -678,7 +779,7 @@ export class ReceiptLedger {
 	private taskTransitionIssue(previous: ChecklistState, next: ChecklistState, event: StateEvent): string | null {
 		const countIssue = this.taskSetIssue(next, 1, MAX_TASKS);
 		if (countIssue) return countIssue;
-		if (event.operation === "add") {
+		if (event.operation === "add" || event.operation === "amend") {
 			if (next.tasks.length !== previous.tasks.length + 1) return "add did not append exactly one task";
 			if (!this.sameTasks(previous.tasks, next.tasks.slice(0, previous.tasks.length))) return "add changed an existing task";
 			const added = next.tasks[next.tasks.length - 1];
@@ -746,7 +847,7 @@ export class ReceiptLedger {
 		if (state.phase !== "open") return this.nextFailure("NOT_OPEN", `Checklist is ${state.phase}.`);
 		const reference = this.referenceIssue(state, command.checklistId, command.revision);
 		if (reference) return this.nextFailure(reference.code, reference.message);
-		if (command.kind === "add") return this.add(command, state, view, branch);
+		if (command.kind === "add" || command.kind === "amend") return this.add(command, state, view, branch);
 		if (command.kind === "removeTask") return this.removeTask(command, state);
 		return this.update(command, state);
 	}
@@ -804,7 +905,7 @@ export class ReceiptLedger {
 	}
 
 	private add(
-		command: Extract<TransitionCommand, { kind: "add" }>,
+		command: Extract<TransitionCommand, { kind: "add" | "amend" }>,
 		state: ChecklistState,
 		view: ChecklistView,
 		branch: readonly BranchEntry[],
@@ -814,6 +915,23 @@ export class ReceiptLedger {
 		}
 		const title = command.title.trim();
 		if (!title) return this.nextFailure("TITLE_REQUIRED", "A task needs a non-empty title.");
+		if (command.kind === "amend") {
+			const issue = this.amendmentIssue(state, branch, branch.length, command.taskId, command.reason);
+			if (issue) return this.nextFailure(issue.code, issue.message);
+			const related = state.tasks.find((task) => task.taskId === command.taskId);
+			const anchorId = related?.sourceAnchorId ?? "";
+			const next: ChecklistState = {
+				...state,
+				revision: state.revision + 1,
+				tasks: [...state.tasks, { taskId: randomUUID(), title, status: "pending", note: null, sourceAnchorId: anchorId }],
+			};
+			return this.mutation(
+				this.event("amend", "model", state, next, null, command.reason.trim(), null, {
+					anchorId,
+					relatedTaskId: command.taskId,
+				}),
+			);
+		}
 		const addition = this.liveAdditionIssue(view, branch, command.anchorId);
 		if (addition) return addition;
 		const anchorId = command.anchorId.trim();
@@ -1021,7 +1139,7 @@ export class ReceiptLedger {
 	): StateEvent {
 		return {
 			schema: SCHEMA,
-			policyVersion: 2,
+			policyVersion: POLICY_VERSION,
 			eventId: randomUUID(),
 			operation,
 			actor,
@@ -1030,6 +1148,7 @@ export class ReceiptLedger {
 			preReceiptId,
 			ackReceiptEntryId,
 			anchorId: null,
+			relatedTaskId: null,
 			replacedChecklist: null,
 			state,
 			...extra,
@@ -1037,7 +1156,7 @@ export class ReceiptLedger {
 	}
 
 	private mutation(event: StateEvent): NextTransition {
-		const operation = event.operation === "create" || event.operation === "add" || event.operation === "update"
+		const operation = event.operation === "create" || event.operation === "add" || event.operation === "amend" || event.operation === "update"
 			? event.operation
 			: "update";
 		return {

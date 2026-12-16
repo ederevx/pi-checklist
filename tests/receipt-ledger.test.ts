@@ -1,4 +1,4 @@
-import type { BranchEntry, ChecklistDetails, ChecklistState } from "../src/checklist-contract.ts";
+import { POLICY_VERSION, type BranchEntry, type ChecklistDetails, type ChecklistState } from "../src/checklist-contract.ts";
 import { ReceiptLedger } from "../src/receipt-ledger.ts";
 import {
 	FakeContext,
@@ -1100,7 +1100,7 @@ test("a sourced task records the prompt that asked for it", () => {
 	create(ledger, ctx, ["one"]);
 	const state = current(ledger, ctx);
 	assertEq(state.tasks[0].sourceAnchorId, "user-1");
-	assertEq(ledger.fromContext(ctx as never).events.at(-1)?.policyVersion, 2);
+	assertEq(ledger.fromContext(ctx as never).events.at(-1)?.policyVersion, POLICY_VERSION);
 });
 
 test("a current record needs a task source, and a downgrade is a fault", () => {
@@ -1170,4 +1170,143 @@ test("a legacy task stays editable and keeps its absent source", () => {
 	const after = current(ledger, ctx);
 	assertEq(after.tasks[0].status, "done");
 	assertEq(after.tasks[0].sourceAnchorId, null);
+});
+
+test("amend appends a task inheriting the related task source", () => {
+	const { ledger, ctx } = setup();
+	create(ledger, ctx, ["one"]);
+	const state = current(ledger, ctx);
+	const result = ledger.transition(
+		{
+			kind: "amend",
+			checklistId: state.checklistId,
+			revision: state.revision,
+			taskId: state.tasks[0].taskId,
+			title: "two",
+			reason: "regression coverage for the requested fix",
+			actor: "model",
+		},
+		ctx as never,
+	);
+	assert(result.ok, "amend should succeed without a new user prompt");
+	const after = current(ledger, ctx);
+	assertEq(after.revision, 2);
+	assertEq(after.tasks.length, 2);
+	assertEq(after.tasks[1].status, "pending");
+	assertEq(after.tasks[1].sourceAnchorId, "user-1");
+	const event = ledger.fromContext(ctx as never).events.at(-1);
+	assertEq(event?.operation, "amend");
+	assertEq(event?.policyVersion, POLICY_VERSION);
+	assertEq(event?.relatedTaskId, state.tasks[0].taskId);
+	assertEq(event?.anchorId, "user-1");
+	assertEq(event?.reason, "regression coverage for the requested fix");
+	assertEq(ledger.fromContext(ctx as never).fault, null);
+});
+
+test("amend refuses unknown, terminal, blank-reason, stale, and legacy targets", () => {
+	const { ledger, ctx, session } = setup();
+	create(ledger, ctx, ["one"]);
+	let state = current(ledger, ctx);
+	const amend = (overrides: Record<string, unknown> = {}) =>
+		ledger.transition(
+			{
+				kind: "amend",
+				checklistId: state.checklistId,
+				revision: state.revision,
+				taskId: state.tasks[0].taskId,
+				title: "two",
+				reason: "related",
+				actor: "model",
+				...overrides,
+			} as never,
+			ctx as never,
+		);
+	const unknown = amend({ taskId: "missing" });
+	assertEq(unknown.details.kind === "error" ? unknown.details.code : "", "UNKNOWN_TASK");
+	const blank = amend({ reason: "  " });
+	assertEq(blank.details.kind === "error" ? blank.details.code : "", "REASON_REQUIRED");
+	session.add(userEntry("u2", "new priority"));
+	const stale = amend();
+	assertEq(stale.details.kind === "error" ? stale.details.code : "", "ANCHOR_STALE");
+	ledger.transition(
+		{
+			kind: "update",
+			checklistId: state.checklistId,
+			revision: state.revision,
+			taskId: state.tasks[0].taskId,
+			status: "done",
+			note: "ok",
+			actor: "model",
+		},
+		ctx as never,
+	);
+	state = current(ledger, ctx);
+	const terminal = amend();
+	assertEq(terminal.details.kind === "error" ? terminal.details.code : "", "AMEND_TASK_TERMINAL");
+
+	const legacy = new FakeSession();
+	legacy.add(userEntry("u1"), preEntry("pre-1"), stateEvent("e1", "create", null, makeState()));
+	const legacyLedger = new ReceiptLedger(new FakePi(legacy) as never);
+	const legacyCtx = new FakeContext(legacy);
+	const legacyState = current(legacyLedger, legacyCtx);
+	const legacyResult = legacyLedger.transition(
+		{
+			kind: "amend",
+			checklistId: legacyState.checklistId,
+			revision: legacyState.revision,
+			taskId: legacyState.tasks[0].taskId,
+			title: "two",
+			reason: "related",
+			actor: "model",
+		},
+		legacyCtx as never,
+	);
+	assertEq(legacyResult.details.kind === "error" ? legacyResult.details.code : "", "SCOPE_SOURCE_REQUIRED");
+});
+
+test("policy 3 replay rejects malformed amendments and downgrades", () => {
+	const task = (id: string, status = "pending", sourceAnchorId: string | null = "u1") => ({
+		taskId: id,
+		title: id,
+		status,
+		note: status === "done" ? "ok" : null,
+		sourceAnchorId,
+	});
+	const sourced = makeState({ tasks: [task("task-1") as never] });
+	const appended = { ...sourced, revision: 2, tasks: [...sourced.tasks, task("task-2") as never] };
+	const createEvent = (state = sourced, extra: Record<string, unknown> = {}) =>
+		stateEvent("e1", "create", null, state, { policyVersion: 3, anchorId: "u1", ...extra });
+	const amendEvent = (previous = sourced, state = appended, extra: Record<string, unknown> = {}) =>
+		stateEvent("e2", "amend", previous, state, {
+			policyVersion: 3,
+			relatedTaskId: "task-1",
+			anchorId: "u1",
+			reason: "related",
+			...extra,
+		});
+	const faultFor = (entries: BranchEntry[]) => {
+		const session = new FakeSession();
+		session.add(userEntry("u1"), preEntry("pre-1"), ...entries);
+		return new ReceiptLedger(new FakePi(session) as never).fromContext(new FakeContext(session) as never).fault;
+	};
+	const done = { ...sourced, revision: 2, tasks: [task("task-1", "done") as never] };
+	const updateDone = stateEvent("e2", "update", sourced, done, { policyVersion: 3 });
+	const afterDone = { ...done, revision: 3, tasks: [...done.tasks, task("task-2") as never] };
+	const previousOnlyTwo = makeState({ tasks: [task("task-2") as never] });
+	const introducedOne = { ...previousOnlyTwo, revision: 2, tasks: [...previousOnlyTwo.tasks, task("task-1") as never] };
+	const forgedSource = { ...appended, tasks: [...sourced.tasks, task("task-2", "pending", "u2") as never] };
+	const rows: Array<[string, () => string | null, string]> = [
+		["a policy 2 amendment", () => faultFor([createEvent(sourced, { policyVersion: 2 }), amendEvent(sourced, appended, { policyVersion: 2 })]), "current policy"],
+		["a policy downgrade", () => faultFor([createEvent(), amendEvent(sourced, appended, { policyVersion: 2 })]), "historical transition follows"],
+		["a forged anchor", () => faultFor([createEvent(), amendEvent(sourced, appended, { anchorId: "u2" })]), "anchor does not match"],
+		["a forged appended source", () => faultFor([createEvent(), amendEvent(sourced, forgedSource)]), "does not inherit"],
+		["a task introduced only in the new snapshot", () => faultFor([createEvent(previousOnlyTwo), amendEvent(previousOnlyTwo, introducedOne, { relatedTaskId: "task-1" })]), "No such task"],
+		["a terminal related task", () => faultFor([createEvent(), updateDone, amendEvent(done, afterDone)]), "must cite an unfinished task"],
+		["amendment metadata on an ordinary add", () => faultFor([createEvent(), stateEvent("e2", "add", sourced, appended, { policyVersion: 3, anchorId: "u1", relatedTaskId: "task-1" })]), "amendment metadata"],
+		["a policy 3 add without a fresh prompt", () => faultFor([createEvent(), stateEvent("e2", "add", sourced, appended, { policyVersion: 3, anchorId: "u1" })]), "new user prompt"],
+		["an amendment carrying a receipt", () => faultFor([createEvent(), amendEvent(sourced, appended, { preReceiptId: "pre-pre-1" })]), "metadata it does not own"],
+		["an amendment appending two tasks", () => faultFor([createEvent(), amendEvent(sourced, { ...sourced, revision: 2, tasks: [...sourced.tasks, task("task-2") as never, task("task-3") as never] })]), "did not append exactly one"],
+		["an amendment appending a done task", () => faultFor([createEvent(), amendEvent(sourced, { ...sourced, revision: 2, tasks: [...sourced.tasks, task("task-2", "done") as never] })]), "not pending and empty"],
+	];
+	for (const [label, fault, message] of rows) assertIncludes(String(fault()), message, label);
 });

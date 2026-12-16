@@ -342,7 +342,7 @@ export function stateEvent(
 		operation,
 		actor: operation === "complete"
 			? "gate"
-			: operation === "create" || operation === "replace" || operation === "add" || operation === "update"
+			: operation === "create" || operation === "replace" || operation === "add" || operation === "amend" || operation === "update"
 				? "model"
 				: "user",
 		previousRevision: previous ? previous.revision : null,

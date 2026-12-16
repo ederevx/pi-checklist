@@ -133,3 +133,27 @@ test("the reminder does not invalidate a current acknowledgement", () => {
 	});
 	assert(ledger.fromContext(ctx as never).ackValid, "the hidden reminder is not later work");
 });
+
+test("the reminder warns when the last unfinished task is in progress", () => {
+	const session = new FakeSession();
+	const pending = {
+		taskId: "task-1",
+		title: "first",
+		status: "pending" as const,
+		note: null,
+		sourceAnchorId: null,
+	};
+	start(session, makeState({ tasks: [pending] }));
+	session.add(
+		stateEvent("e2", "update", makeState({ tasks: [pending] }), makeState({
+			revision: 2,
+			tasks: [{ ...pending, status: "in_progress" as const }],
+		})),
+	);
+	const text = String(notice(decide(session)).content);
+	assertIncludes(text, "in progress - #task-1 first");
+	assertIncludes(text, "This is the last unfinished task");
+	assertIncludes(text, "cannot perform more tasks on it");
+	assertIncludes(text, "never do unlisted work");
+	assert(!text.includes("move on to the next task"), "the last task is not followed by another");
+});

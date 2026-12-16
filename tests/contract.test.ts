@@ -1,5 +1,5 @@
-import { ChecklistContract, MAX_TASKS } from "../src/checklist-contract.ts";
-import { assert, assertIncludes, assertNotIncludes, makeState, test } from "./harness.ts";
+import { ChecklistContract, MAX_TASKS, type TaskStatus } from "../src/checklist-contract.ts";
+import { assert, assertEq, assertIncludes, assertNotIncludes, makeState, test } from "./harness.ts";
 
 const contract = new ChecklistContract();
 
@@ -16,10 +16,12 @@ test("contract catalogue names the tools, limits, and user authority", () => {
 	assertNotIncludes(text, "Only the user can hold or dismiss");
 });
 
-test("contract catalogue sources every addition from a user prompt", () => {
+test("contract catalogue sources additions and scopes amendments", () => {
 	const text = contract.catalogue(null);
 	assertIncludes(text, "Create, add, and replace require anchorId");
-	assertIncludes(text, "another addition requires another user prompt");
+	assertIncludes(text, "ordinary additions require another user prompt");
+	assertIncludes(text, "Use amend to append one pending task within the scope of the originating user");
+	assertIncludes(text, "needs no fresh prompt");
 	assertIncludes(text, "never add self-appointed scope");
 	assertIncludes(text, "Removal does not");
 	assertIncludes(text, "stay available");
@@ -99,16 +101,48 @@ test("workDenial names the unblocking call per state", () => {
 	assertIncludes(contract.workDenial(finished, true), "end the turn");
 });
 
-test("reminder always carries the task bounds", () => {
+test("the last-task warning replaces the ordinary move-on line", () => {
 	const state = makeState({
 		tasks: [{ taskId: "task-1", title: "first", status: "in_progress", note: null, sourceAnchorId: null }],
 	});
 	const text = contract.reminder(state, false);
 	assertIncludes(text, "in progress - #task-1 first");
+	assertIncludes(text, "This is the last unfinished task");
+	assertIncludes(text, "cannot perform more tasks on it");
 	assertIncludes(text, "within the bounds");
-	assertIncludes(text, "move on to the next task");
 	assertIncludes(text, "intermediate step");
 	assertIncludes(text, "never do unlisted work");
+	assertNotIncludes(text, "move on to the next task");
+});
+
+test("a reminder with another unfinished task directs moving on", () => {
+	const state = makeState({
+		tasks: [
+			{ taskId: "task-1", title: "first", status: "in_progress", note: null, sourceAnchorId: null },
+			{ taskId: "task-2", title: "second", status: "pending", note: null, sourceAnchorId: null },
+		],
+	});
+	const text = contract.reminder(state, false);
+	assertIncludes(text, "move on to the next task");
+	assertNotIncludes(text, "This is the last unfinished task");
+});
+
+test("lastTaskReminder fires only for the sole unfinished task in progress", () => {
+	const task = (status: TaskStatus) => ({ taskId: "t", title: "one", status, note: null, sourceAnchorId: null });
+	const cases: Array<[string, TaskStatus[], boolean]> = [
+		["one in progress", ["in_progress"], true],
+		["in progress plus done", ["in_progress", "done"], true],
+		["dismissed, in progress, done", ["dismissed", "in_progress", "done"], true],
+		["pending plus in progress", ["pending", "in_progress"], false],
+		["two in progress", ["in_progress", "in_progress"], false],
+		["done plus pending", ["done", "pending"], false],
+		["all terminal", ["done", "dismissed"], false],
+	];
+	for (const [label, statuses, expected] of cases) {
+		const state = makeState({ tasks: statuses.map((status, index) => ({ ...task(status), taskId: `t${index}` })) });
+		assertEq(contract.lastTaskReminder(state) !== null, expected, label);
+	}
+	assertEq(contract.lastTaskReminder(makeState({ phase: "held", tasks: [task("in_progress")] })), null);
 });
 
 test("closingSummary is short and names the tasks", () => {

@@ -46,9 +46,12 @@ export class ChecklistTool {
 			description:
 				"Manage the branch's checklist for user-requested work. Each action accepts only its own " +
 				"fields. create: anchorId, title, tasks[1-10]. add: checklistId, revision, anchorId, " +
-				"title. replace: checklistId, revision, reason, anchorId, title, tasks[1-10]. These " +
-				"additions require the latest user prompt to follow the latest checklist revision; every " +
-				"new task must be necessary to complete that prompt. Batch initial tasks in create. " +
+				"title. amend: checklistId, revision, taskId, title, reason; appends one pending task within " +
+				"the originating prompt's scope or directly related to fulfilling it, citing an unfinished " +
+				"task, inheriting its user-message source, with no fresh prompt needed. replace: checklistId, " +
+				"revision, reason, anchorId, title, tasks[1-10]. Create, add and replace require the latest " +
+				"user prompt to follow the latest checklist revision; every task must be necessary to " +
+				"complete that prompt. Batch initial tasks in create. " +
 				"update: checklistId, revision, taskId, status, optional note; done requires an evidence " +
 				"note. remove: checklistId, revision, taskId of a done task. dismiss: checklistId, " +
 				"revision, reason, anchorId, optional taskId; its user message must follow the current " +
@@ -116,16 +119,25 @@ export class ChecklistTool {
 				if (!command) return this.error("UNKNOWN_ACTION", `Unknown action: ${action}`);
 				const result = this.ledger.transition(command, ctx);
 				if (!result.ok) return this.fromFailure(result.details);
-				if (command.kind === "replace" || command.kind === "dismissTask" || command.kind === "dismissList") {
-					this.announce(this.transitionNotice(command, result.state ?? null), result.state ?? null, command.anchorId);
-				}
 				const details = result.details as MutationDetails;
 				const state = result.state;
+				if (
+					command.kind === "replace" ||
+					command.kind === "amend" ||
+					command.kind === "dismissTask" ||
+					command.kind === "dismissList"
+				) {
+					const anchorId = command.kind === "amend" ? details.anchorId ?? "" : command.anchorId;
+					this.announce(this.transitionNotice(command, state ?? null, anchorId), state ?? null, anchorId);
+				}
 				const text = state
 					? `Checklist ${state.checklistId} revision ${state.revision} updated.\n` +
 						this.contract.describe(state, false)
 					: `Checklist updated: ${details.checklistId} revision ${details.revision}.`;
-				return this.success(text, details);
+				const reminder = command.kind === "update" && state
+					? this.contract.lastTaskReminder(state)
+					: null;
+				return this.success(reminder ? `${text}\n\n${reminder}` : text, details);
 			},
 		});
 	}
@@ -147,6 +159,17 @@ export class ChecklistTool {
 				revision: Number(params.revision ?? 0),
 				title: String(params.title ?? ""),
 				anchorId: this.identifier(params.anchorId),
+				actor: "model",
+			};
+		}
+		if (action === "amend") {
+			return {
+				kind: "amend",
+				checklistId: this.identifier(params.checklistId),
+				revision: Number(params.revision ?? 0),
+				taskId: this.identifier(params.taskId),
+				title: String(params.title ?? ""),
+				reason: String(params.reason ?? ""),
 				actor: "model",
 			};
 		}
@@ -197,17 +220,20 @@ export class ChecklistTool {
 		return null;
 	}
 
-	/** The user-visible account of a model dismissal or replacement. */
-	private transitionNotice(command: TransitionCommand, state: ChecklistState | null): string {
+	/** The user-visible account of a model amendment, dismissal, or replacement. */
+	private transitionNotice(command: TransitionCommand, state: ChecklistState | null, anchorId: string): string {
 		if (command.kind === "replace") {
 			const created = state ? ` with checklist ${state.checklistId} revision ${state.revision}` : "";
-			return `Model replaced checklist ${command.checklistId} revision ${command.revision}${created} following user message ${command.anchorId}. Reason: ${command.reason}`;
+			return `Model replaced checklist ${command.checklistId} revision ${command.revision}${created} following user message ${anchorId}. Reason: ${command.reason}`;
+		}
+		if (command.kind === "amend") {
+			return `Model amended checklist ${command.checklistId} revision ${command.revision} with task "${command.title.trim()}" related to task ${command.taskId}, sourced from user message ${anchorId}. Reason: ${command.reason.trim()}`;
 		}
 		if (command.kind === "dismissTask") {
-			return `Model dismissed task ${command.taskId} of checklist ${command.checklistId} revision ${command.revision} following user message ${command.anchorId}. Reason: ${command.reason}`;
+			return `Model dismissed task ${command.taskId} of checklist ${command.checklistId} revision ${command.revision} following user message ${anchorId}. Reason: ${command.reason}`;
 		}
 		if (command.kind === "dismissList") {
-			return `Model dismissed checklist ${command.checklistId} revision ${command.revision} following user message ${command.anchorId}. Reason: ${command.reason}`;
+			return `Model dismissed checklist ${command.checklistId} revision ${command.revision} following user message ${anchorId}. Reason: ${command.reason}`;
 		}
 		return "";
 	}

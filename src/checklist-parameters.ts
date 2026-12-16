@@ -16,6 +16,7 @@ import { MAX_TASKS } from "./checklist-contract.ts";
 export type Action =
 	| "create"
 	| "add"
+	| "amend"
 	| "update"
 	| "remove"
 	| "dismiss"
@@ -55,6 +56,13 @@ export class ChecklistParameters {
 				revision: fields.revision,
 				anchorId: fields.anchorId,
 				title: fields.title,
+			},
+			amend: {
+				checklistId: fields.checklistId,
+				revision: fields.revision,
+				taskId: fields.taskId,
+				title: fields.title,
+				reason: fields.reason,
 			},
 			update: {
 				checklistId: fields.checklistId,

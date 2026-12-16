@@ -1,5 +1,6 @@
 import { ChecklistExtension } from "../src/index.ts";
 import type { BranchEntry } from "../src/checklist-contract.ts";
+import { POLICY_VERSION } from "../src/checklist-contract.ts";
 import {
 	FakeContext,
 	FakePi,
@@ -7,6 +8,7 @@ import {
 	ackPair,
 	assert,
 	assertEq,
+	assertIncludes,
 	boundary,
 	preEntry,
 	test,
@@ -111,7 +113,7 @@ test("a checklist change forces a fresh acknowledgement", async () => {
 		customType: "pi-checklist-state",
 		data: {
 			schema: 1,
-			policyVersion: 2,
+			policyVersion: POLICY_VERSION,
 			eventId: "e2",
 			operation: "update",
 			actor: "model",
@@ -245,4 +247,88 @@ test("the checklist gate composes with a consultant-style implementation gate", 
 		);
 		assert(allowed, `${order}: pre_checklist must pass after pre_consult`);
 	}
+});
+
+test("a scoped amendment extends a list and the final task warns before completion", async () => {
+	const { pi, ctx, session } = setup();
+	session.add(userEntry("u1"), preEntry("pre-1"));
+	await pi.tool("checklist", { action: "create", anchorId: "u1", title: "Ship", tasks: ["build"] }, ctx);
+	type View = {
+		details: { state: { checklistId: string; revision: number; phase: string; tasks: Array<{ taskId: string; sourceAnchorId?: string | null }> } };
+	};
+	let view = (await pi.tool("checklist", { action: "list" }, ctx)) as View;
+	const original = view.details.state.tasks[0].taskId;
+	const started = (await pi.tool("checklist", {
+		action: "update",
+		checklistId: view.details.state.checklistId,
+		revision: view.details.state.revision,
+		taskId: original,
+		status: "in_progress",
+	}, ctx)) as { content: Array<{ text: string }> };
+	assertIncludes(started.content[0].text, "This is the last unfinished task");
+	view = (await pi.tool("checklist", { action: "list" }, ctx)) as View;
+	const amended = (await pi.tool("checklist", {
+		action: "amend",
+		checklistId: view.details.state.checklistId,
+		revision: view.details.state.revision,
+		taskId: original,
+		title: "verify",
+		reason: "verify the requested build",
+	}, ctx)) as { details: { action?: string; revision: number } };
+	assertEq(amended.details.action, "amend");
+	assertEq(amended.details.revision, 3);
+	view = (await pi.tool("checklist", { action: "list" }, ctx)) as View;
+	const verified = view.details.state.tasks[1].taskId;
+	assertEq(view.details.state.tasks[1].sourceAnchorId, "u1");
+	const reminder = (await pi.fire("turn_end", turnEnd(), ctx))[0] as { entries: Array<{ content?: string }> };
+	assert(!String(reminder.entries[0].content).includes("This is the last unfinished task"), "the amendment adds another unfinished task");
+	await pi.tool("checklist", {
+		action: "update",
+		checklistId: view.details.state.checklistId,
+		revision: view.details.state.revision,
+		taskId: original,
+		status: "done",
+		note: "built",
+	}, ctx);
+	view = (await pi.tool("checklist", { action: "list" }, ctx)) as View;
+	const second = (await pi.tool("checklist", {
+		action: "update",
+		checklistId: view.details.state.checklistId,
+		revision: view.details.state.revision,
+		taskId: verified,
+		status: "in_progress",
+	}, ctx)) as { content: Array<{ text: string }> };
+	assertIncludes(second.content[0].text, "This is the last unfinished task");
+	view = (await pi.tool("checklist", { action: "list" }, ctx)) as View;
+	await pi.tool("checklist", {
+		action: "update",
+		checklistId: view.details.state.checklistId,
+		revision: view.details.state.revision,
+		taskId: verified,
+		status: "done",
+		note: "verified",
+	}, ctx);
+	const blocked = await pi.fire("tool_call", { type: "tool_call", toolName: "bash", toolCallId: "w-complete", input: {} }, ctx);
+	assertEq((blocked[0] as { block?: boolean }).block, true, "work is blocked once every task is done");
+	view = (await pi.tool("checklist", { action: "list" }, ctx)) as View;
+	const refused = (await pi.tool("checklist", {
+		action: "amend",
+		checklistId: view.details.state.checklistId,
+		revision: view.details.state.revision,
+		taskId: original,
+		title: "more",
+		reason: "related",
+	}, ctx)) as { details: { code?: string } };
+	assertEq(refused.details.code, "AMEND_TASK_TERMINAL");
+	ackPair(session.entries, view.details.state.checklistId, view.details.state.revision, 1);
+	const settled = (await pi.fire("agent_before_settle", boundary(), ctx))[0] as {
+		entries: Array<{ data?: { operation?: string; policyVersion?: number; state?: { phase?: string } } }>;
+	};
+	assertEq(settled.entries[0].data?.operation, "complete");
+	assertEq(settled.entries[0].data?.policyVersion, POLICY_VERSION);
+	assertEq(settled.entries[0].data?.state?.phase, "completed");
+	appendDrafts(session, settled.entries);
+	const replay = (await pi.tool("checklist", { action: "list" }, ctx)) as { details: { fault: string | null; state: { phase: string } } };
+	assertEq(replay.details.fault, null);
+	assertEq(replay.details.state.phase, "completed");
 });

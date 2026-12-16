@@ -316,6 +316,12 @@ export class ReceiptLedger {
 			return { fault: "malformed pi-checklist revision record" };
 		}
 		if (
+			data.operation === "amend" &&
+			(data.preReceiptId != null || data.ackReceiptEntryId != null || data.replacedChecklist != null)
+		) {
+			return { fault: "amendment carries metadata it does not own" };
+		}
+		if (
 			data.relatedTaskId !== undefined &&
 			data.relatedTaskId !== null &&
 			typeof data.relatedTaskId !== "string"
@@ -421,6 +427,9 @@ export class ReceiptLedger {
 	private transitionIssue(step: ReplayStep): string | null {
 		const { previous, event } = step;
 		const state = event.state;
+		if (event.operation !== "amend" && event.relatedTaskId !== null && event.relatedTaskId !== undefined) {
+			return "amendment metadata on a non-amendment transition";
+		}
 		if (event.operation === "create") return this.createIssue(step);
 		if (event.operation === "replace") return this.replaceIssue(step);
 		if (previous === null) return "first transition is not a create";
@@ -429,9 +438,6 @@ export class ReceiptLedger {
 		if (state.revision !== previous.revision + 1) return "transition revision does not advance by one";
 		if (state.title !== previous.title) return "checklist title changed";
 		if (!this.allowedActor(event)) return "transition actor is not allowed";
-		if (event.operation !== "amend" && event.relatedTaskId !== null && event.relatedTaskId !== undefined) {
-			return "amendment metadata on a non-amendment transition";
-		}
 		if (event.operation === "add") {
 			const sourced = this.sourcedAdditionIssue(step);
 			if (sourced) return sourced;

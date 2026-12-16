@@ -22,6 +22,8 @@ test("contract catalogue sources additions and scopes amendments", () => {
 	assertIncludes(text, "ordinary additions require another user prompt");
 	assertIncludes(text, "Use amend to append one pending task within the scope of the originating user");
 	assertIncludes(text, "needs no fresh prompt");
+	assertIncludes(text, "Ask the user");
+	assertIncludes(text, "relationship to the originating request is uncertain");
 	assertIncludes(text, "never add self-appointed scope");
 	assertIncludes(text, "Removal does not");
 	assertIncludes(text, "stay available");
@@ -32,6 +34,7 @@ test("contract guidelines carry the anchor rule for model dismissals", () => {
 	const text = contract.guidelines().join("\n");
 	assertIncludes(text, "dismiss or replace");
 	assertIncludes(text, "anchorId");
+	assertIncludes(text, "Ask the user when the relationship to the originating request is uncertain.");
 });
 
 test("describe labels a dismissed list's reason", () => {

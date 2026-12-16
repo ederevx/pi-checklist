@@ -1303,8 +1303,37 @@ test("policy 3 replay rejects malformed amendments and downgrades", () => {
 		["a task introduced only in the new snapshot", () => faultFor([createEvent(previousOnlyTwo), amendEvent(previousOnlyTwo, introducedOne, { relatedTaskId: "task-1" })]), "No such task"],
 		["a terminal related task", () => faultFor([createEvent(), updateDone, amendEvent(done, afterDone)]), "must cite an unfinished task"],
 		["amendment metadata on an ordinary add", () => faultFor([createEvent(), stateEvent("e2", "add", sourced, appended, { policyVersion: 3, anchorId: "u1", relatedTaskId: "task-1" })]), "amendment metadata"],
+		["amendment metadata on create", () => faultFor([createEvent(sourced, { relatedTaskId: "task-1" })]), "amendment metadata"],
+		[
+			"amendment metadata on replace",
+			() => {
+				const session = new FakeSession();
+				session.add(userEntry("u1"), preEntry("pre-1"), createEvent());
+				session.add(userEntry("u2"), preEntry("pre-2"));
+				session.add(
+					stateEvent(
+						"e2",
+						"replace",
+						sourced,
+						makeState({ checklistId: "list-2", title: "Next", tasks: [task("next", "pending", "u2") as never] }),
+						{
+							policyVersion: 3,
+							anchorId: "u2",
+							reason: "changed",
+							preReceiptId: "pre-pre-2",
+							replacedChecklist: { checklistId: "list-1", revision: 1, title: "Work", phase: "open", holdReason: null },
+							relatedTaskId: "task-1",
+						},
+					),
+				);
+				return new ReceiptLedger(new FakePi(session) as never).fromContext(new FakeContext(session) as never).fault;
+			},
+			"amendment metadata",
+		],
 		["a policy 3 add without a fresh prompt", () => faultFor([createEvent(), stateEvent("e2", "add", sourced, appended, { policyVersion: 3, anchorId: "u1" })]), "new user prompt"],
 		["an amendment carrying a receipt", () => faultFor([createEvent(), amendEvent(sourced, appended, { preReceiptId: "pre-pre-1" })]), "metadata it does not own"],
+		["an amendment carrying a non-string receipt", () => faultFor([createEvent(), amendEvent(sourced, appended, { preReceiptId: 42 })]), "metadata it does not own"],
+		["an amendment carrying a malformed replacement", () => faultFor([createEvent(), amendEvent(sourced, appended, { replacedChecklist: {} })]), "metadata it does not own"],
 		["an amendment appending two tasks", () => faultFor([createEvent(), amendEvent(sourced, { ...sourced, revision: 2, tasks: [...sourced.tasks, task("task-2") as never, task("task-3") as never] })]), "did not append exactly one"],
 		["an amendment appending a done task", () => faultFor([createEvent(), amendEvent(sourced, { ...sourced, revision: 2, tasks: [...sourced.tasks, task("task-2", "done") as never] })]), "not pending and empty"],
 	];

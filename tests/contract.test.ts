@@ -20,7 +20,7 @@ test("contract catalogue sources additions and scopes amendments", () => {
 	const text = contract.catalogue(null);
 	assertIncludes(text, "Create, add, and replace require anchorId");
 	assertIncludes(text, "ordinary additions require another user prompt");
-	assertIncludes(text, "Use amend to append one pending task within the scope of the originating user");
+	assertIncludes(text, "Use amend to append one pending task within the scope of the originating");
 	assertIncludes(text, "needs no fresh prompt");
 	assertIncludes(text, "Ask the user");
 	assertIncludes(text, "relationship to the originating request is uncertain");
@@ -177,4 +177,28 @@ test("a title ending in a period renders with one", () => {
 	const summary = contract.closingSummary(done, "reviewed");
 	assertIncludes(summary, "[done] one.");
 	assertNotIncludes(summary, "one..");
+});
+
+test("model-facing text names no other extension", () => {
+	const state = makeState({
+		tasks: [{ taskId: "task-1", title: "first", status: "in_progress", note: null, sourceAnchorId: null }],
+	});
+	const texts = [
+		contract.catalogue(null),
+		contract.catalogue(makeState()),
+		contract.guidelines().join(" "),
+		String(contract.lastTaskReminder(state)),
+		contract.reminder(state, false),
+		contract.reminder(null, false),
+		contract.workDenial(null, false),
+		contract.workDenial(makeState(), false),
+		contract.unresolvedNotice(makeState(), "unfinished", false),
+	];
+	for (const text of texts) {
+		for (const term of ["consult", "pi-consult", "pre_consult", "pi-checklist"]) {
+			assertNotIncludes(text, term);
+		}
+	}
+	assertIncludes(contract.catalogue(null), "make it before pre_checklist");
+	assertIncludes(String(contract.lastTaskReminder(state)), "in progress until all work, verification");
 });

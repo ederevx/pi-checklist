@@ -11,6 +11,7 @@ import {
 	makeState,
 	preEntry,
 	stateEvent,
+	systemEntry,
 	test,
 	userEntry,
 } from "./harness.ts";
@@ -958,7 +959,7 @@ test("a replayed update or add cannot dismiss a task, hold the list, or reopen i
 
 test("a replacement replay names a user anchor on this branch that precedes it", () => {
 	const rows: Array<[string, () => string | null, string]> = [
-		["a non-user anchor", () => faultOf(replacement({ anchorId: "pre-1" })), "does not name a user message"],
+		["a non-user anchor", () => faultOf(replacement({ anchorId: "pre-1" })), "does not name a user prompt or system message"],
 		[
 			"an anchor from a sibling branch",
 			() => {
@@ -1338,4 +1339,180 @@ test("policy 3 replay rejects malformed amendments and downgrades", () => {
 		["an amendment appending a done task", () => faultFor([createEvent(), amendEvent(sourced, { ...sourced, revision: 2, tasks: [...sourced.tasks, task("task-2", "done") as never] })]), "not pending and empty"],
 	];
 	for (const [label, fault, message] of rows) assertIncludes(String(fault()), message, label);
+});
+
+test("a checklist can cite a system message as its anchor", () => {
+	const session = new FakeSession();
+	session.add(systemEntry("s0"), preEntry("pre-1"));
+	const ledger = new ReceiptLedger(new FakePi(session) as never);
+	const ctx = new FakeContext(session);
+	const result = ledger.transition(
+		{ kind: "create", title: "Work", tasks: ["one"], anchorId: "s0", actor: "model" },
+		ctx as never,
+	);
+	assert(result.ok, "a create may cite a system message");
+	const view = ledger.fromContext(ctx as never);
+	assertEq(view.fault, null);
+	assertEq(view.anchorId, "s0");
+	assertEq(view.state?.tasks[0].sourceAnchorId, "s0");
+	assertEq(view.events.at(-1)?.policyVersion, POLICY_VERSION);
+});
+
+test("a later system message becomes the latest anchor", () => {
+	const session = new FakeSession();
+	session.add(userEntry("u1"), systemEntry("s1"), preEntry("pre-1"));
+	const ledger = new ReceiptLedger(new FakePi(session) as never);
+	const ctx = new FakeContext(session);
+	const stale = ledger.transition(
+		{ kind: "create", title: "Work", tasks: ["one"], anchorId: "u1", actor: "model" },
+		ctx as never,
+	);
+	assertEq(stale.details.kind === "error" ? stale.details.code : "", "ANCHOR_STALE");
+	const created = ledger.transition(
+		{ kind: "create", title: "Work", tasks: ["one"], anchorId: "s1", actor: "model" },
+		ctx as never,
+	);
+	assert(created.ok, "the latest system message should be citable");
+	assertEq(ledger.fromContext(ctx as never).anchorId, "s1");
+});
+
+test("a system message after the latest revision admits an addition", () => {
+	const { ledger, ctx, session } = setup();
+	create(ledger, ctx, ["one"]);
+	let state = current(ledger, ctx);
+	const before = ledger.transition(
+		{ kind: "add", checklistId: state.checklistId, revision: state.revision, title: "two", anchorId: "user-1", actor: "model" },
+		ctx as never,
+	);
+	assertEq(before.details.kind === "error" ? before.details.code : "", "NEW_USER_PROMPT_REQUIRED");
+	session.add(systemEntry("s2"));
+	state = current(ledger, ctx);
+	const added = ledger.transition(
+		{ kind: "add", checklistId: state.checklistId, revision: state.revision, title: "two", anchorId: "s2", actor: "model" },
+		ctx as never,
+	);
+	assert(added.ok, "a later system message admits an addition");
+	assertEq(current(ledger, ctx).tasks[1].sourceAnchorId, "s2");
+});
+
+test("a later system message makes a user-sourced amendment stale", () => {
+	const { ledger, ctx, session } = setup();
+	create(ledger, ctx, ["one"]);
+	session.add(systemEntry("s2"));
+	const state = current(ledger, ctx);
+	const stale = ledger.transition(
+		{
+			kind: "amend",
+			checklistId: state.checklistId,
+			revision: state.revision,
+			taskId: state.tasks[0].taskId,
+			title: "two",
+			reason: "related",
+			actor: "model",
+		},
+		ctx as never,
+	);
+	assertEq(stale.details.kind === "error" ? stale.details.code : "", "ANCHOR_STALE");
+
+	const systemSession = new FakeSession();
+	systemSession.add(systemEntry("s0"), preEntry("pre-1"));
+	const systemLedger = new ReceiptLedger(new FakePi(systemSession) as never);
+	const systemCtx = new FakeContext(systemSession);
+	const created = systemLedger.transition(
+		{ kind: "create", title: "Work", tasks: ["one"], anchorId: "s0", actor: "model" },
+		systemCtx as never,
+	);
+	assert(created.ok, "create from a system anchor");
+	const anchored = current(systemLedger, systemCtx);
+	const amended = systemLedger.transition(
+		{
+			kind: "amend",
+			checklistId: anchored.checklistId,
+			revision: anchored.revision,
+			taskId: anchored.tasks[0].taskId,
+			title: "two",
+			reason: "related",
+			actor: "model",
+		},
+		systemCtx as never,
+	);
+	assert(amended.ok, "an amendment may keep a system-message source");
+	assertEq(current(systemLedger, systemCtx).tasks[1].sourceAnchorId, "s0");
+});
+
+test("a model dismissal may cite a later system message", () => {
+	const { ledger, ctx, session } = setup();
+	create(ledger, ctx, ["one"]);
+	const state = current(ledger, ctx);
+	session.add(systemEntry("s2"));
+	const result = ledger.transition(
+		{
+			kind: "dismissTask",
+			checklistId: state.checklistId,
+			revision: state.revision,
+			taskId: state.tasks[0].taskId,
+			reason: "changed",
+			anchorId: "s2",
+			actor: "model",
+		},
+		ctx as never,
+	);
+	assert(result.ok, "a dismissal may cite a later system message");
+	assertEq(current(ledger, ctx).tasks[0].status, "dismissed");
+});
+
+test("policy 3 replay keeps user-only anchors while policy 4 accepts system anchors", () => {
+	const anchored = (anchorId: string) =>
+		makeState({
+			tasks: [{ taskId: "t1", title: "one", status: "pending", note: null, sourceAnchorId: anchorId }],
+		});
+	const replay = (entries: BranchEntry[]) => {
+		const session = new FakeSession();
+		session.setBranch(entries, entries);
+		return new ReceiptLedger(new FakePi(session) as never).fromContext(new FakeContext(session) as never);
+	};
+	const policy3 = replay([
+		userEntry("u1"),
+		systemEntry("s1"),
+		preEntry("pre-1"),
+		stateEvent("e1", "create", null, anchored("u1"), { policyVersion: 3, anchorId: "u1" }),
+	]);
+	assertEq(policy3.fault, null, "policy 3 replay keeps user-only latest anchor");
+	const policy4 = replay([
+		userEntry("u1"),
+		systemEntry("s1"),
+		preEntry("pre-1"),
+		stateEvent("e1", "create", null, anchored("u1"), { policyVersion: 4, anchorId: "u1" }),
+	]);
+	assertIncludes(String(policy4.fault), "latest user prompt or system message");
+	const fromSystem = replay([
+		systemEntry("s1"),
+		preEntry("pre-1"),
+		stateEvent("e1", "create", null, anchored("s1"), { policyVersion: 3, anchorId: "s1" }),
+	]);
+	assertIncludes(String(fromSystem.fault), "user prompt or system message");
+	const policy5 = replay([
+		userEntry("u1"),
+		preEntry("pre-1"),
+		stateEvent("e1", "create", null, makeState(), { policyVersion: 5, anchorId: "u1" }),
+	]);
+	assertIncludes(String(policy5.fault), "unsupported pi-checklist policy version");
+	const first = anchored("s0");
+	const amendedState = {
+		...first,
+		revision: 2,
+		tasks: [...first.tasks, { taskId: "t2", title: "two", status: "pending", note: null, sourceAnchorId: "s0" }],
+	};
+	const amended = replay([
+		systemEntry("s0"),
+		preEntry("pre-1"),
+		stateEvent("e1", "create", null, first, { policyVersion: 4, anchorId: "s0" }),
+		stateEvent("e2", "amend", first, amendedState, {
+			policyVersion: 4,
+			anchorId: "s0",
+			relatedTaskId: "t1",
+			reason: "related",
+		}),
+	]);
+	assertEq(amended.fault, null, "policy 4 amendment replay");
 });

@@ -48,17 +48,17 @@ export class ChecklistTool {
 				"fields. create: anchorId, title, tasks[1-10]. add: checklistId, revision, anchorId, " +
 				"title. amend: checklistId, revision, taskId, title, reason; appends one pending task within " +
 				"the originating prompt's scope or directly related to fulfilling it, citing an unfinished " +
-				"task, inheriting its user-message source, with no fresh prompt needed. replace: checklistId, " +
+				"task, inheriting its source message, with no fresh prompt needed. replace: checklistId, " +
 				"revision, reason, anchorId, title, tasks[1-10]. Create, add and replace require the latest " +
-				"user prompt to follow the latest checklist revision; every task must be necessary to " +
-				"complete that prompt. Batch initial tasks in create. " +
+				"user prompt or system message to follow the latest checklist revision; every task must be " +
+				"necessary to complete that request. Batch initial tasks in create. " +
 				"update: checklistId, revision, taskId, status, optional note; done requires an evidence " +
 				"note. remove: checklistId, revision, taskId of a done task. dismiss: checklistId, " +
-				"revision, reason, anchorId, optional taskId; its user message must follow the current " +
-				"revision. ack: checklistId, revision, summary; sole tool call in its message. list: no " +
-				"other fields; returns the latest user anchor and task sources. Create and replace consume " +
-				"a fresh pre_checklist receipt. Only the user holds or releases a list. Settlement never " +
-				"forces continuation.",
+				"revision, reason, anchorId, optional taskId; its user prompt or system message must follow " +
+				"the current revision. ack: checklistId, revision, summary; sole tool call in its message. " +
+				"list: no other fields; returns the latest anchor and task sources. Create and replace " +
+				"consume a fresh pre_checklist receipt. Only the user holds or releases a list. Settlement " +
+				"never forces continuation.",
 			parameters: this.parameters.schema,
 			exposure: "model-only",
 			executionMode: "sequential",
@@ -92,8 +92,8 @@ export class ChecklistTool {
 						anchorId: view.anchorId,
 					};
 					const anchor = view.anchorId
-						? `Latest user message anchorId: ${view.anchorId}`
-						: "Latest user message anchorId: none";
+						? `Latest anchorId: ${view.anchorId}`
+						: "Latest anchorId: none";
 					return this.success(`${this.describe(view.state, view.ackValid, view.fault)}\n${anchor}`, details);
 				}
 				if (!view.acknowledged) {
@@ -224,16 +224,16 @@ export class ChecklistTool {
 	private transitionNotice(command: TransitionCommand, state: ChecklistState | null, anchorId: string): string {
 		if (command.kind === "replace") {
 			const created = state ? ` with checklist ${state.checklistId} revision ${state.revision}` : "";
-			return `Model replaced checklist ${command.checklistId} revision ${command.revision}${created} following user message ${anchorId}. Reason: ${command.reason}`;
+			return `Model replaced checklist ${command.checklistId} revision ${command.revision}${created} following message ${anchorId}. Reason: ${command.reason}`;
 		}
 		if (command.kind === "amend") {
-			return `Model amended checklist ${command.checklistId} revision ${command.revision} with task "${command.title.trim()}" related to task ${command.taskId}, sourced from user message ${anchorId}. Reason: ${command.reason.trim()}`;
+			return `Model amended checklist ${command.checklistId} revision ${command.revision} with task "${command.title.trim()}" related to task ${command.taskId}, sourced from message ${anchorId}. Reason: ${command.reason.trim()}`;
 		}
 		if (command.kind === "dismissTask") {
-			return `Model dismissed task ${command.taskId} of checklist ${command.checklistId} revision ${command.revision} following user message ${anchorId}. Reason: ${command.reason}`;
+			return `Model dismissed task ${command.taskId} of checklist ${command.checklistId} revision ${command.revision} following message ${anchorId}. Reason: ${command.reason}`;
 		}
 		if (command.kind === "dismissList") {
-			return `Model dismissed checklist ${command.checklistId} revision ${command.revision} following user message ${anchorId}. Reason: ${command.reason}`;
+			return `Model dismissed checklist ${command.checklistId} revision ${command.revision} following message ${anchorId}. Reason: ${command.reason}`;
 		}
 		return "";
 	}

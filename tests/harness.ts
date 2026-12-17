@@ -263,6 +263,11 @@ export function userEntry(id: string, text = "do the work"): BranchEntry {
 	return { type: "message", id, message: { role: "user", content: [{ type: "text", text }] } };
 }
 
+/** Build a system message, as pi persists for the prompt and its later patches. */
+export function systemEntry(id: string, content = ""): BranchEntry {
+	return { type: "message", id, message: { role: "system", content } };
+}
+
 /** Build an assistant message issuing the given tool calls. */
 export function assistantEntry(
 	id: string,

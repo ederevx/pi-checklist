@@ -31,7 +31,7 @@ test("pre_checklist returns the contract and records a pre receipt", async () =>
 	assertEq(result.details.kind, "pre");
 	assertEq(result.details.contractVersion, 4);
 	assert(result.details.receiptId.length > 0, "expected a receipt id");
-	assertIncludes(result.content[0].text, "pi-checklist contract");
+	assertIncludes(result.content[0].text, "Checklist contract");
 	assertIncludes(result.content[0].text, "Use amend");
 });
 

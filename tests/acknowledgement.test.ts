@@ -10,6 +10,7 @@ import {
 	assertEq,
 	preEntry,
 	stateEvent,
+	systemEntry,
 	test,
 	toolEntry,
 	userEntry,
@@ -175,4 +176,14 @@ test("hold and dismiss phases make acknowledgement irrelevant", () => {
 	const view = ledger.fromContext(new FakeContext(session) as never);
 	assertEq(view.ackValid, false);
 	assertEq(view.state?.phase, "held");
+});
+
+test("a later system message keeps the acknowledgement valid", () => {
+	const { session, ledger, branch } = setup();
+	openList(branch);
+	ackPair(branch, "list-1", 1, 1);
+	branch.push(systemEntry("s2"));
+	const view = ledger.fromContext(new FakeContext(session) as never);
+	assertEq(view.ackValid, true);
+	assertEq(view.anchorId, "s2");
 });

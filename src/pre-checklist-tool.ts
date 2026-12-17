@@ -33,14 +33,14 @@ export class PreChecklistTool {
 			name: "pre_checklist",
 			label: "pre_checklist",
 			description:
-				"Call at the start of every new checklist. Returns the pi-checklist " +
+				"Call at the start of every new checklist. Returns the checklist " +
 				`contract: one list of at most ${MAX_TASKS} coherent tasks, an acknowledgement ` +
 				"at every task or turn end, and a run that never forces a continuation: an " +
 				"open list at the end of a turn is reported and stays open. Creating or replacing a list consumes a " +
 				"fresh receipt, so call this again before a replacement. The model may amend an open list " +
 				"within the originating request's scope or directly related to it, citing an unfinished " +
 				"task; the user holds, releases, and dismisses, and the model may dismiss or replace only " +
-				"against the anchorId of a later user message that changed priorities, with a reason.",
+				"against the anchorId of a later user prompt or system message that changed priorities, with a reason.",
 			promptGuidelines: this.contract.guidelines(),
 			parameters: Type.Object(
 				{

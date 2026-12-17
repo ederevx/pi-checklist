@@ -589,10 +589,10 @@ test("replace needs a fresh receipt and reports both lists", async () => {
 	assert(result.details.checklistId !== state.checklistId, "expected a new list");
 	const sent = pi.messages[0].message as { content: string };
 	assertIncludes(sent.content, "Model replaced checklist");
-	assertIncludes(sent.content, "following user message u2");
+	assertIncludes(sent.content, "following message u2");
 });
 
-test("list exposes the latest user anchor and each task's source", async () => {
+test("list exposes the latest anchor and each task's source", async () => {
 	const { pi, ctx } = setup();
 	await pi.tool("checklist", { action: "create", anchorId: "u1", title: "Work", tasks: ["one"] }, ctx);
 	const view = (await pi.tool("checklist", { action: "list" }, ctx)) as {
@@ -601,7 +601,7 @@ test("list exposes the latest user anchor and each task's source", async () => {
 	};
 	assertEq(view.details.anchorId, "u1");
 	assertEq(view.details.state.tasks[0].sourceAnchorId, "u1");
-	assertIncludes(view.content[0].text, "Latest user message anchorId: u1");
+	assertIncludes(view.content[0].text, "Latest anchorId: u1");
 	assertIncludes(view.content[0].text, "[source: u1]");
 });
 

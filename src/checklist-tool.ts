@@ -17,6 +17,7 @@ import type {
 import {
 	ChecklistContract,
 	SCHEMA,
+	SOURCE_MESSAGE,
 	type AckDetails,
 	type ChecklistDetails,
 	type ChecklistState,
@@ -50,11 +51,12 @@ export class ChecklistTool {
 				"the originating prompt's scope or directly related to fulfilling it, citing an unfinished " +
 				"task, inheriting its source message, with no fresh prompt needed. replace: checklistId, " +
 				"revision, reason, anchorId, title, tasks[1-10]. Create, add and replace require the latest " +
-				"user prompt or system message to follow the latest checklist revision; every task must be " +
+				`${SOURCE_MESSAGE} to follow the latest checklist revision; every task must be ` +
 				"necessary to complete that request. Batch initial tasks in create. " +
 				"update: checklistId, revision, taskId, status, optional note; done requires an evidence " +
 				"note. remove: checklistId, revision, taskId of a done task. dismiss: checklistId, " +
-				"revision, reason, anchorId, optional taskId; its user prompt or system message must follow " +
+				"revision, reason, anchorId, optional taskId; its " +
+				`${SOURCE_MESSAGE} must follow ` +
 				"the current revision. ack: checklistId, revision, summary; sole tool call in its message. " +
 				"list: no other fields; returns the latest anchor and task sources. Create and replace " +
 				"consume a fresh pre_checklist receipt. Only the user holds or releases a list. Settlement " +

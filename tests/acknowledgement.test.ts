@@ -126,6 +126,7 @@ test("a later consultation delivery invalidates the acknowledgement", () => {
 	});
 	const view = ledger.fromContext(new FakeContext(session) as never);
 	assertEq(view.ackValid, false);
+	assertEq(view.anchorId, "consult-result");
 	assert(view.ack?.reason === "before_work", "expected before_work");
 });
 
@@ -143,6 +144,7 @@ test("the extension's own notices do not invalidate an acknowledgement", () => {
 	});
 	const view = ledger.fromContext(new FakeContext(session) as never);
 	assertEq(view.ackValid, true);
+	assertEq(view.anchorId, "u1");
 });
 
 test("a failed tool result still counts as work", () => {

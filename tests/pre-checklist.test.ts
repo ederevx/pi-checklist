@@ -1,4 +1,4 @@
-import { ChecklistContract } from "../src/checklist-contract.ts";
+import { ChecklistContract, CONTRACT_VERSION } from "../src/checklist-contract.ts";
 import { PreChecklistTool } from "../src/pre-checklist-tool.ts";
 import { ReceiptLedger } from "../src/receipt-ledger.ts";
 import {
@@ -29,7 +29,7 @@ test("pre_checklist returns the contract and records a pre receipt", async () =>
 		content: Array<{ text: string }>;
 	};
 	assertEq(result.details.kind, "pre");
-	assertEq(result.details.contractVersion, 4);
+	assertEq(result.details.contractVersion, CONTRACT_VERSION);
 	assert(result.details.receiptId.length > 0, "expected a receipt id");
 	assertIncludes(result.content[0].text, "Checklist contract");
 	assertIncludes(result.content[0].text, "Use amend");

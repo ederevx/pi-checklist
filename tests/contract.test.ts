@@ -1,4 +1,4 @@
-import { ChecklistContract, MAX_TASKS, type TaskStatus } from "../src/checklist-contract.ts";
+import { ChecklistContract, CONTRACT_VERSION, MAX_TASKS, SOURCE_MESSAGE, type TaskStatus } from "../src/checklist-contract.ts";
 import { assert, assertEq, assertIncludes, assertNotIncludes, makeState, test } from "./harness.ts";
 
 const contract = new ChecklistContract();
@@ -201,4 +201,30 @@ test("model-facing text names no other extension", () => {
 	}
 	assertIncludes(contract.catalogue(null), "make it before pre_checklist");
 	assertIncludes(String(contract.lastTaskReminder(state)), "in progress until all work, verification");
+});
+
+test("contract names extension messages and excludes the checklist's own notices", () => {
+	const state = makeState({
+		tasks: [{ taskId: "task-1", title: "first", status: "in_progress", note: null, sourceAnchorId: null }],
+	});
+	const catalogue = contract.catalogue(null);
+	assertIncludes(catalogue, `Checklist contract v${CONTRACT_VERSION}.`);
+	assertIncludes(catalogue, SOURCE_MESSAGE);
+	assertIncludes(catalogue, "this checklist's own notices never count");
+	assertIncludes(contract.guidelines().join(" "), SOURCE_MESSAGE);
+	const texts = [
+		contract.catalogue(null),
+		contract.catalogue(makeState()),
+		contract.guidelines().join(" "),
+		String(contract.lastTaskReminder(state)),
+		contract.reminder(state, false),
+		contract.reminder(null, false),
+		contract.workDenial(null, false),
+		contract.workDenial(makeState(), false),
+		contract.unresolvedNotice(makeState(), "unfinished", false),
+	];
+	for (const text of texts) {
+		assertNotIncludes(text, "user prompt or system message");
+		assertNotIncludes(text, "other delivered result");
+	}
 });

@@ -16,7 +16,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-import { ChecklistContract, CONTRACT_VERSION, MAX_TASKS, SCHEMA, type PreDetails } from "./checklist-contract.ts";
+import { ChecklistContract, CONTRACT_VERSION, MAX_TASKS, SCHEMA, SOURCE_MESSAGE, type PreDetails } from "./checklist-contract.ts";
 import type { ReceiptLedger } from "./receipt-ledger.ts";
 
 export class PreChecklistTool {
@@ -40,7 +40,7 @@ export class PreChecklistTool {
 				"fresh receipt, so call this again before a replacement. The model may amend an open list " +
 				"within the originating request's scope or directly related to it, citing an unfinished " +
 				"task; the user holds, releases, and dismisses, and the model may dismiss or replace only " +
-				"against the anchorId of a later user prompt or system message that changed priorities, with a reason.",
+				`against the anchorId of a later ${SOURCE_MESSAGE} that changed priorities, with a reason.`,
 			promptGuidelines: this.contract.guidelines(),
 			parameters: Type.Object(
 				{

@@ -268,6 +268,11 @@ export function systemEntry(id: string, content = ""): BranchEntry {
 	return { type: "message", id, message: { role: "system", content } };
 }
 
+/** Build an extension message, as pi persists pi.sendMessage() and custom_message drafts. */
+export function customMessageEntry(id: string, customType = "other-extension", content = ""): BranchEntry {
+	return { type: "custom_message", id, customType, content, display: false };
+}
+
 /** Build an assistant message issuing the given tool calls. */
 export function assistantEntry(
 	id: string,

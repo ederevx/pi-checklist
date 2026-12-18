@@ -18,6 +18,7 @@ import {
 	MAX_TASKS,
 	POLICY_VERSION,
 	SCHEMA,
+	SOURCE_MESSAGE,
 	type Acknowledgement,
 	type BranchEntry,
 	type ChecklistDetails,
@@ -300,7 +301,7 @@ export class ReceiptLedger {
 		const data = this.record(entry.data);
 		if (!data || data.schema !== SCHEMA) return { fault: "unsupported pi-checklist state record" };
 		const policy = data.policyVersion === undefined ? 1 : data.policyVersion;
-		if (policy !== 1 && policy !== 2 && policy !== 3 && policy !== 4) return { fault: "unsupported pi-checklist policy version" };
+		if (policy !== 1 && policy !== 2 && policy !== 3 && policy !== 4 && policy !== 5) return { fault: "unsupported pi-checklist policy version" };
 		const state = this.readState(data.state, policy);
 		if (!state) return { fault: "malformed pi-checklist state snapshot" };
 		if (
@@ -582,7 +583,7 @@ export class ReceiptLedger {
 		return event.state.tasks[index].note === reason ? null : "task dismissal does not carry its reason";
 	}
 
-	/** The anchor must be a user or system message on this branch, after the current revision. */
+	/** The anchor must be a user, system, or extension message on this branch, after the current revision. */
 	private anchorIssue(
 		branch: readonly BranchEntry[],
 		anchorId: string | null,
@@ -594,7 +595,7 @@ export class ReceiptLedger {
 		if (!id) {
 			return {
 				code: "ANCHOR_REQUIRED",
-				message: "A model dismissal or replacement needs the anchorId of the user prompt or system message that changed priorities.",
+				message: `A model dismissal or replacement needs the anchorId of the ${SOURCE_MESSAGE} that changed priorities.`,
 			};
 		}
 		const anchorIndex = branch.findIndex((entry) => entry.id === id);
@@ -602,7 +603,7 @@ export class ReceiptLedger {
 			return { code: "ANCHOR_INVALID", message: `anchorId ${JSON.stringify(id)} names no entry on this branch.` };
 		}
 		if (!this.isAnchor(branch[anchorIndex], policy)) {
-			return { code: "ANCHOR_INVALID", message: `anchorId ${JSON.stringify(id)} does not name a user prompt or system message.` };
+			return { code: "ANCHOR_INVALID", message: `anchorId ${JSON.stringify(id)} does not name a ${SOURCE_MESSAGE}.` };
 		}
 		if (previousIndex < 0 || anchorIndex <= previousIndex) {
 			return {
@@ -616,7 +617,7 @@ export class ReceiptLedger {
 		return null;
 	}
 
-	/** The anchor an addition must satisfy: the latest user prompt or system message, after the latest revision. */
+	/** The anchor an addition must satisfy: the latest user prompt, system message, or extension message, after the latest revision. */
 	private additionAnchorIssue(
 		branch: readonly BranchEntry[],
 		anchorId: string | null,
@@ -628,27 +629,27 @@ export class ReceiptLedger {
 		if (!id) {
 			return {
 				code: "ANCHOR_REQUIRED",
-				message: "Checklist additions require anchorId naming the latest user prompt or system message.",
+				message: `Checklist additions require anchorId naming the latest ${SOURCE_MESSAGE}.`,
 			};
 		}
 		const latestUserIndex = this.lastIndex(branch.slice(0, index), (entry) => this.isAnchor(entry, policy));
 		if (latestUserIndex < 0) {
-			return { code: "USER_PROMPT_REQUIRED", message: "Checklist additions require a user prompt or system message on this branch." };
+			return { code: "USER_PROMPT_REQUIRED", message: `Checklist additions require a ${SOURCE_MESSAGE} on this branch.` };
 		}
 		const anchorIndex = branch.findIndex((entry) => entry.id === id);
 		if (anchorIndex < 0 || anchorIndex >= index || !this.isAnchor(branch[anchorIndex], policy)) {
 			return {
 				code: "ANCHOR_INVALID",
-				message: "anchorId must name a user prompt or system message preceding this addition on the active branch.",
+				message: `anchorId must name a ${SOURCE_MESSAGE} preceding this addition on the active branch.`,
 			};
 		}
 		if (anchorIndex !== latestUserIndex) {
-			return { code: "ANCHOR_STALE", message: "Checklist additions must cite the latest user prompt or system message on this branch." };
+			return { code: "ANCHOR_STALE", message: `Checklist additions must cite the latest ${SOURCE_MESSAGE} on this branch.` };
 		}
 		if (anchorIndex <= previousIndex) {
 			return {
 				code: "NEW_USER_PROMPT_REQUIRED",
-				message: "Checklist additions require a new user prompt or system message after the latest checklist revision.",
+				message: `Checklist additions require a new ${SOURCE_MESSAGE} after the latest checklist revision.`,
 			};
 		}
 		return null;
@@ -748,14 +749,14 @@ export class ReceiptLedger {
 		if (anchorIndex < 0 || anchorIndex >= index || !this.isAnchor(branch[anchorIndex], policy)) {
 			return {
 				code: "ANCHOR_INVALID",
-				message: `Related task source ${JSON.stringify(anchorId)} names no user prompt or system message preceding this amendment on the active branch.`,
+				message: `Related task source ${JSON.stringify(anchorId)} names no ${SOURCE_MESSAGE} preceding this amendment on the active branch.`,
 			};
 		}
 		const latestUserIndex = this.lastIndex(branch.slice(0, index), (entry) => this.isAnchor(entry, policy));
 		if (latestUserIndex !== anchorIndex) {
 			return {
 				code: "ANCHOR_STALE",
-				message: "An amendment's originating message must remain the latest user prompt or system message on this branch.",
+				message: `An amendment's originating message must remain the latest ${SOURCE_MESSAGE} on this branch.`,
 			};
 		}
 		return null;
@@ -1363,7 +1364,7 @@ export class ReceiptLedger {
 			if (this.isToolResult(entry) && entry.message?.toolName !== "checklist" && entry.message?.toolName !== "pre_checklist") {
 				latest = index;
 			}
-			if (entry.type === "custom_message" && entry.customType !== ChecklistContract.NOTICE_TYPE) {
+			if (this.isExtensionMessage(entry)) {
 				latest = index;
 			}
 		}
@@ -1421,10 +1422,16 @@ export class ReceiptLedger {
 		return entry.type === "message" && entry.message?.role === "user";
 	}
 
-	/** A message that can source checklist work: a user prompt, or from policy 4 a system message. */
+	/** A message that can source checklist work: a user prompt, from policy 4 a system message, from policy 5 an extension message. */
 	private isAnchor(entry: BranchEntry, policy: ChecklistPolicyVersion = POLICY_VERSION): boolean {
 		if (this.isUser(entry)) return true;
-		return policy >= 4 && entry.type === "message" && entry.message?.role === "system";
+		if (policy >= 4 && entry.type === "message" && entry.message?.role === "system") return true;
+		return policy >= 5 && this.isExtensionMessage(entry);
+	}
+
+	/** A message another extension delivered into context; this extension's own notices never count. */
+	private isExtensionMessage(entry: BranchEntry): boolean {
+		return entry.type === "custom_message" && entry.customType !== ChecklistContract.NOTICE_TYPE;
 	}
 
 	private lastIndex(entries: readonly BranchEntry[], predicate: (entry: BranchEntry) => boolean): number {

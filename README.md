@@ -7,8 +7,9 @@ acknowledges the refreshed list at every task or turn end, and a list left
 open at the end of a turn is reported as unresolved and stays open for a later
 turn. Settlement is never forced: the agent decides when to continue. The user
 holds, releases, or dismisses a list; the model may dismiss or replace one when
-a later user prompt or system message changes priorities. Ordinary additions
-must cite the latest user prompt or system message, so the list cannot grow
+a later user prompt, system message, or extension message changes priorities.
+Ordinary additions
+must cite the latest user prompt, system message, or extension message, so the list cannot grow
 arbitrarily; the model may append a
 task within the initiating prompt's scope or directly related to it with
 `amend`.
@@ -37,8 +38,8 @@ The package has no runtime dependencies; it uses the host-provided
 
 1. `pre_checklist` once at the start of each new checklist. It returns the
    contract and records the session acknowledgement.
-2. `checklist` with action `create` — the `anchorId` of the latest user prompt
-   or system message, a title, and one to as many task titles as the tool
+2. `checklist` with action `create` — the `anchorId` of the latest user prompt,
+   system message, or extension message, a title, and one to as many task titles as the tool
    accepts. That
    message must follow the
    latest checklist revision, and every task must be necessary to complete it:
@@ -65,13 +66,13 @@ and acknowledge after its result so the acknowledgement covers that work.
 | Tool | Purpose |
 |---|---|
 | `pre_checklist` | Acknowledge the contract for the session and return the catalogue; refuses nested calls. |
-| `checklist create` | Start a list with 1–10 tasks, citing the latest user prompt or system message as `anchorId`. Refused while another list is open or held; use `replace`. |
-| `checklist add` | Append one task, citing a new user prompt or system message that follows the latest revision. Ten task records are the hard maximum, including done and dismissed tasks; `remove` frees a place. |
+| `checklist create` | Start a list with 1–10 tasks, citing the latest user prompt, system message, or extension message as `anchorId`. Refused while another list is open or held; use `replace`. |
+| `checklist add` | Append one task, citing a new user prompt, system message, or extension message that follows the latest revision. Ten task records are the hard maximum, including done and dismissed tasks; `remove` frees a place. |
 | `checklist amend` | Append one pending task within the originating request's scope or directly related to fulfilling it. Supply `checklistId`, `revision`, an unfinished `taskId`, `title` and `reason`; the task inherits its source and no fresh prompt is required. |
 | `checklist update` | Set a task's status and note. `done` requires a note. |
 | `checklist remove` | Drop a completed task's record to make room for another; an unfinished task is refused, and a list keeps at least one task. |
-| `checklist dismiss` | Dismiss one task (`taskId`) or the whole list, citing a reason and the `anchorId` of the user prompt or system message that changed priorities. |
-| `checklist replace` | Replace an open or held list with a new one atomically, citing the latest user prompt or system message; consumes a fresh `pre_checklist` receipt. |
+| `checklist dismiss` | Dismiss one task (`taskId`) or the whole list, citing a reason and the `anchorId` of the user prompt, system message, or extension message that changed priorities. |
+| `checklist replace` | Replace an open or held list with a new one atomically, citing the latest user prompt, system message, or extension message; consumes a fresh `pre_checklist` receipt. |
 | `checklist ack` | Acknowledge the current revision after reviewing the latest results. Sole tool call in its message. |
 | `checklist list` | Read the branch's current list. |
 
@@ -81,14 +82,16 @@ an action does not carry is refused by name. Dismissed tasks cannot be
 changed by the model, and no model action can force a list complete.
 
 `create`, `add`, and `replace` require an `anchorId` naming the latest user
-prompt or system message on the branch, and that message must follow the most
+prompt, system message, or extension message on the branch, and that message must follow the most
 recent checklist
 transition — including the last event of a completed or dismissed list. Each
 new task records that message as its immutable `sourceAnchorId`, which a later
 snapshot cannot rewrite. Because every mutation consumes the opportunity, a
 second addition under the same prompt is refused (`NEW_USER_PROMPT_REQUIRED`),
-as is a stale or non-user anchor (`ANCHOR_STALE`, `ANCHOR_INVALID`) and a branch
-with no user prompt or system message at all (`USER_PROMPT_REQUIRED`).
+as is a stale or non-message anchor (`ANCHOR_STALE`, `ANCHOR_INVALID`) and a branch
+with no user prompt, system message, or extension message at all (`USER_PROMPT_REQUIRED`).
+An extension message is a `custom_message` another extension delivers into context,
+such as a `pi.sendMessage()` delivery; pi-checklist's own notices are never anchors.
 
 `amend` adds one task without a fresh prompt. It requires an unfinished related
 `taskId` and a `reason`, derives the source from that task, and requires the
@@ -114,12 +117,11 @@ requests are not parsed into authority.
 
 ## Model dismissals and replacements
 
-A model dismissal or replacement must cite a user prompt or system message on
+A model dismissal or replacement must cite a user prompt, system message, or extension message on
 the current
 branch that follows the latest checklist revision, as `anchorId`, and a reason
 that explains how that instruction changes priorities. A replacement obeys the
-addition policy as well: its anchor must be the latest user prompt or system
-message, and every
+addition policy as well: its anchor must be the latest user prompt, system message, or extension message, and every
 task it introduces is sourced from it. The event records the model actor and
 cited message, and a visible notice reports the change. This
 ordering rule prevents same-turn abandonment and is consumed by any later list
@@ -168,15 +170,16 @@ When only one unfinished task remains and it is `in_progress`, the successful
 `update` result that made it so and every later hidden reminder carry the
 closing warning: finish all work, verification, and any closing review
 before marking it done, because once the checklist closes it accepts no more
-tasks and modifying tools are blocked until a new user prompt or system message.
+tasks and modifying tools are blocked until a new user prompt, system message, or extension message.
 
 ## Acknowledgement and settlement
 
 A valid acknowledgement matches the current list and revision, comes from an
 assistant message containing only that `checklist ack` call, follows the latest
 user message, and follows every non-checklist tool result and list change. A
-delivered result from another tool or extension counts as later work;
-acknowledge after it.
+delivered result from another tool or extension counts as later work; a
+delivered extension message also becomes the latest anchor. Acknowledge after
+it.
 
 At `agent_before_settle`, an open list with unfinished tasks or a missing
 acknowledgement appends a visible notice naming what is left. Settlement is
@@ -199,7 +202,7 @@ A transition written before the addition policy carries no policy version and
 its tasks no source; they render `[source: legacy]`, stay editable and
 completable, and keep that absent source through later snapshots, but they can
 never authorize a new task. Policies are monotonic: 1 is historical, 2 adds
-sourced tasks, 3 adds validated amendments, and 4 adds system-message anchors; a
+sourced tasks, 3 adds validated amendments, 4 adds system-message anchors, and 5 adds extension-message anchors; a
 lower policy after a higher one is a state fault, and so is a current snapshot
 whose task omits its source.
 Compaction re-injects the current list into model context, and `/tree` restores
@@ -214,7 +217,7 @@ The tools and settlement hook work in every mode. Holding and releasing are
 commands, so a non-interactive session leaves an unresolved list open until it
 is resumed interactively; nothing infers a hold from inactivity. A held list
 also blocks every tool that can modify until it is released. A
-dismissal needs either the command or a later user prompt or system message
+dismissal needs either the command or a later user prompt, system message, or extension message
 that the model can cite.
 
 ## Development

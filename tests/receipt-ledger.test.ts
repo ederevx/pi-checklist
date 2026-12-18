@@ -1,4 +1,4 @@
-import { POLICY_VERSION, type BranchEntry, type ChecklistDetails, type ChecklistState } from "../src/checklist-contract.ts";
+import { POLICY_VERSION, SOURCE_MESSAGE, type BranchEntry, type ChecklistDetails, type ChecklistState } from "../src/checklist-contract.ts";
 import { ReceiptLedger } from "../src/receipt-ledger.ts";
 import {
 	FakeContext,
@@ -8,6 +8,7 @@ import {
 	assert,
 	assertEq,
 	assertIncludes,
+	customMessageEntry,
 	makeState,
 	preEntry,
 	stateEvent,
@@ -959,7 +960,7 @@ test("a replayed update or add cannot dismiss a task, hold the list, or reopen i
 
 test("a replacement replay names a user anchor on this branch that precedes it", () => {
 	const rows: Array<[string, () => string | null, string]> = [
-		["a non-user anchor", () => faultOf(replacement({ anchorId: "pre-1" })), "does not name a user prompt or system message"],
+		["a non-user anchor", () => faultOf(replacement({ anchorId: "pre-1" })), `does not name a ${SOURCE_MESSAGE}`],
 		[
 			"an anchor from a sibling branch",
 			() => {
@@ -1484,19 +1485,19 @@ test("policy 3 replay keeps user-only anchors while policy 4 accepts system anch
 		preEntry("pre-1"),
 		stateEvent("e1", "create", null, anchored("u1"), { policyVersion: 4, anchorId: "u1" }),
 	]);
-	assertIncludes(String(policy4.fault), "latest user prompt or system message");
+	assertIncludes(String(policy4.fault), `latest ${SOURCE_MESSAGE}`);
 	const fromSystem = replay([
 		systemEntry("s1"),
 		preEntry("pre-1"),
 		stateEvent("e1", "create", null, anchored("s1"), { policyVersion: 3, anchorId: "s1" }),
 	]);
-	assertIncludes(String(fromSystem.fault), "user prompt or system message");
-	const policy5 = replay([
+	assertIncludes(String(fromSystem.fault), SOURCE_MESSAGE);
+	const policy6 = replay([
 		userEntry("u1"),
 		preEntry("pre-1"),
-		stateEvent("e1", "create", null, makeState(), { policyVersion: 5, anchorId: "u1" }),
+		stateEvent("e1", "create", null, makeState(), { policyVersion: 6, anchorId: "u1" }),
 	]);
-	assertIncludes(String(policy5.fault), "unsupported pi-checklist policy version");
+	assertIncludes(String(policy6.fault), "unsupported pi-checklist policy version");
 	const first = anchored("s0");
 	const amendedState = {
 		...first,
@@ -1515,4 +1516,226 @@ test("policy 3 replay keeps user-only anchors while policy 4 accepts system anch
 		}),
 	]);
 	assertEq(amended.fault, null, "policy 4 amendment replay");
+});
+
+test("a checklist can cite an extension message as its anchor", () => {
+	const session = new FakeSession();
+	session.add(customMessageEntry("cm0"), preEntry("pre-1"));
+	const ledger = new ReceiptLedger(new FakePi(session) as never);
+	const ctx = new FakeContext(session);
+	const result = ledger.transition(
+		{ kind: "create", title: "Work", tasks: ["one"], anchorId: "cm0", actor: "model" },
+		ctx as never,
+	);
+	assert(result.ok, "a create may cite an extension message");
+	const view = ledger.fromContext(ctx as never);
+	assertEq(view.fault, null);
+	assertEq(view.anchorId, "cm0");
+	assertEq(view.state?.tasks[0].sourceAnchorId, "cm0");
+	assertEq(view.events.at(-1)?.policyVersion, POLICY_VERSION);
+});
+
+test("a later extension message becomes the latest anchor", () => {
+	const session = new FakeSession();
+	session.add(userEntry("u1"), customMessageEntry("cm1"), preEntry("pre-1"));
+	const ledger = new ReceiptLedger(new FakePi(session) as never);
+	const ctx = new FakeContext(session);
+	const stale = ledger.transition(
+		{ kind: "create", title: "Work", tasks: ["one"], anchorId: "u1", actor: "model" },
+		ctx as never,
+	);
+	assertEq(stale.details.kind === "error" ? stale.details.code : "", "ANCHOR_STALE");
+	const created = ledger.transition(
+		{ kind: "create", title: "Work", tasks: ["one"], anchorId: "cm1", actor: "model" },
+		ctx as never,
+	);
+	assert(created.ok, "the latest extension message should be citable");
+	assertEq(ledger.fromContext(ctx as never).anchorId, "cm1");
+});
+
+test("an extension message after the latest revision admits an addition", () => {
+	const { ledger, ctx, session } = setup();
+	create(ledger, ctx, ["one"]);
+	let state = current(ledger, ctx);
+	const before = ledger.transition(
+		{ kind: "add", checklistId: state.checklistId, revision: state.revision, title: "two", anchorId: "user-1", actor: "model" },
+		ctx as never,
+	);
+	assertEq(before.details.kind === "error" ? before.details.code : "", "NEW_USER_PROMPT_REQUIRED");
+	session.add(customMessageEntry("cm2"));
+	state = current(ledger, ctx);
+	const added = ledger.transition(
+		{ kind: "add", checklistId: state.checklistId, revision: state.revision, title: "two", anchorId: "cm2", actor: "model" },
+		ctx as never,
+	);
+	assert(added.ok, "a later extension message admits an addition");
+	assertEq(current(ledger, ctx).tasks[1].sourceAnchorId, "cm2");
+});
+
+test("a later extension message makes a user-sourced amendment stale", () => {
+	const { ledger, ctx, session } = setup();
+	create(ledger, ctx, ["one"]);
+	session.add(customMessageEntry("cm2"));
+	const state = current(ledger, ctx);
+	const stale = ledger.transition(
+		{
+			kind: "amend",
+			checklistId: state.checklistId,
+			revision: state.revision,
+			taskId: state.tasks[0].taskId,
+			title: "two",
+			reason: "related",
+			actor: "model",
+		},
+		ctx as never,
+	);
+	assertEq(stale.details.kind === "error" ? stale.details.code : "", "ANCHOR_STALE");
+
+	const extensionSession = new FakeSession();
+	extensionSession.add(customMessageEntry("cm0"), preEntry("pre-1"));
+	const extensionLedger = new ReceiptLedger(new FakePi(extensionSession) as never);
+	const extensionCtx = new FakeContext(extensionSession);
+	const created = extensionLedger.transition(
+		{ kind: "create", title: "Work", tasks: ["one"], anchorId: "cm0", actor: "model" },
+		extensionCtx as never,
+	);
+	assert(created.ok, "create from an extension anchor");
+	const anchored = current(extensionLedger, extensionCtx);
+	const amended = extensionLedger.transition(
+		{
+			kind: "amend",
+			checklistId: anchored.checklistId,
+			revision: anchored.revision,
+			taskId: anchored.tasks[0].taskId,
+			title: "two",
+			reason: "related",
+			actor: "model",
+		},
+		extensionCtx as never,
+	);
+	assert(amended.ok, "an amendment may keep an extension-message source");
+	assertEq(current(extensionLedger, extensionCtx).tasks[1].sourceAnchorId, "cm0");
+});
+
+test("a model dismissal may cite a later extension message", () => {
+	const { ledger, ctx, session } = setup();
+	create(ledger, ctx, ["one"]);
+	const state = current(ledger, ctx);
+	session.add(customMessageEntry("cm2"));
+	const result = ledger.transition(
+		{
+			kind: "dismissTask",
+			checklistId: state.checklistId,
+			revision: state.revision,
+			taskId: state.tasks[0].taskId,
+			reason: "changed",
+			anchorId: "cm2",
+			actor: "model",
+		},
+		ctx as never,
+	);
+	assert(result.ok, "a dismissal may cite a later extension message");
+	assertEq(current(ledger, ctx).tasks[0].status, "dismissed");
+});
+
+test("a model replacement may cite a later extension message", () => {
+	const { ledger, ctx, session } = setup();
+	create(ledger, ctx);
+	const displaced = current(ledger, ctx);
+	session.add(customMessageEntry("cm2"), preEntry("pre-2"));
+	const result = ledger.transition(
+		{
+			kind: "replace",
+			checklistId: displaced.checklistId,
+			revision: displaced.revision,
+			title: "Next",
+			tasks: ["read"],
+			reason: "priorities changed",
+			anchorId: "cm2",
+			actor: "model",
+		},
+		ctx as never,
+	);
+	assert(result.ok, "a replacement may cite a later extension message");
+	const view = ledger.fromContext(ctx as never);
+	assertEq(view.fault, null);
+	assertEq(view.events.at(-1)?.operation, "replace");
+	assertEq(view.events.at(-1)?.anchorId, "cm2");
+	assertEq(view.state?.tasks[0].sourceAnchorId, "cm2");
+});
+
+test("the checklist's own notice is not an anchor", () => {
+	const session = new FakeSession();
+	session.add(
+		userEntry("u1"),
+		customMessageEntry("notice-1", "pi-checklist-notice", "reminder"),
+		preEntry("pre-1"),
+	);
+	const ledger = new ReceiptLedger(new FakePi(session) as never);
+	const ctx = new FakeContext(session);
+	const view = ledger.fromContext(ctx as never);
+	assertEq(view.anchorId, "u1");
+	const fromNotice = ledger.transition(
+		{ kind: "create", title: "Work", tasks: ["one"], anchorId: "notice-1", actor: "model" },
+		ctx as never,
+	);
+	assertEq(fromNotice.details.kind === "error" ? fromNotice.details.code : "", "ANCHOR_INVALID");
+	const created = ledger.transition(
+		{ kind: "create", title: "Work", tasks: ["one"], anchorId: "u1", actor: "model" },
+		ctx as never,
+	);
+	assert(created.ok, "a user prompt remains the anchor after a notice");
+	session.add(customMessageEntry("notice-2", "pi-checklist-notice", "reminder"));
+	const state = current(ledger, ctx);
+	const amended = ledger.transition(
+		{
+			kind: "amend",
+			checklistId: state.checklistId,
+			revision: state.revision,
+			taskId: state.tasks[0].taskId,
+			title: "two",
+			reason: "related",
+			actor: "model",
+		},
+		ctx as never,
+	);
+	assert(amended.ok, "a notice does not make the source stale");
+});
+
+test("policy 4 replay keeps system-only anchors while policy 5 accepts extension anchors", () => {
+	const anchored = (anchorId: string) =>
+		makeState({
+			tasks: [{ taskId: "t1", title: "one", status: "pending", note: null, sourceAnchorId: anchorId }],
+		});
+	const replay = (entries: BranchEntry[]) => {
+		const session = new FakeSession();
+		session.setBranch(entries, entries);
+		return new ReceiptLedger(new FakePi(session) as never).fromContext(new FakeContext(session) as never);
+	};
+	const policy4 = replay([
+		userEntry("u1"),
+		customMessageEntry("cm1"),
+		preEntry("pre-1"),
+		stateEvent("e1", "create", null, anchored("u1"), { policyVersion: 4, anchorId: "u1" }),
+	]);
+	assertEq(policy4.fault, null, "policy 4 replay keeps user-only latest anchor");
+	const fromExtension = replay([
+		customMessageEntry("cm1"),
+		preEntry("pre-1"),
+		stateEvent("e1", "create", null, anchored("cm1"), { policyVersion: 4, anchorId: "cm1" }),
+	]);
+	assertIncludes(String(fromExtension.fault), SOURCE_MESSAGE);
+	const policy5 = replay([
+		userEntry("u1"),
+		customMessageEntry("cm1"),
+		preEntry("pre-1"),
+		stateEvent("e1", "create", null, anchored("u1"), { policyVersion: 5, anchorId: "u1" }),
+	]);
+	assertIncludes(String(policy5.fault), `latest ${SOURCE_MESSAGE}`);
+	const fromExtensionP5 = replay([
+		customMessageEntry("cm1"),
+		preEntry("pre-1"),
+		stateEvent("e1", "create", null, anchored("cm1"), { policyVersion: 5, anchorId: "cm1" }),
+	]);
+	assertEq(fromExtensionP5.fault, null, "policy 5 extension anchor replay");
 });
